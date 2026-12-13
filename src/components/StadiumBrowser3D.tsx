@@ -2,12 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { ArrowLeft, Check, CloudRain, Moon, Sun, Sunrise } from 'lucide-react';
-import type { StadiumData, TimeOfDay, WeatherType } from '../types/football';
+import type { LanguageCode, StadiumData, TimeOfDay, WeatherType } from '../types/football';
 import { buildStadiumScene } from '../engine/stadiumBuilder';
 
 interface StadiumBrowser3DProps {
   stadiums: StadiumData[];
   selectedStadiumId: string;
+  lang?: LanguageCode;
   onSelectStadium: (stadiumId: string, timeOfDay: TimeOfDay, weather: WeatherType) => void;
   onBack: () => void;
 }
@@ -15,9 +16,11 @@ interface StadiumBrowser3DProps {
 export const StadiumBrowser3D: React.FC<StadiumBrowser3DProps> = ({
   stadiums,
   selectedStadiumId,
+  lang = 'en',
   onSelectStadium,
   onBack,
 }) => {
+  const isRtl = lang === 'ar';
   const [activeId, setActiveId] = useState(selectedStadiumId);
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>('Night');
   const [weather, setWeather] = useState<WeatherType>('Clear');
@@ -143,11 +146,15 @@ export const StadiumBrowser3D: React.FC<StadiumBrowser3DProps> = ({
             className="flex items-center gap-2 text-xs font-medium text-slate-400 hover:text-white mb-2"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back</span>
+            <span>{isRtl ? 'رجوع' : 'Back'}</span>
           </button>
-          <h1 className="font-display text-4xl font-bold text-white">3D Stadium Browser</h1>
+          <h1 className="font-display text-4xl font-bold text-white">
+            {isRtl ? 'متصفح الملاعب ثلاثية الأبعاد' : '3D Stadium Browser'}
+          </h1>
           <p className="text-sm text-slate-400">
-            Modular stadium loader · Drag 3D preview to orbit, scroll to zoom
+            {isRtl
+              ? 'اسحب العرض ثلاثي الأبعاد للدوران، ومرر للتكبير والتصغير'
+              : 'Modular stadium loader · Drag 3D preview to orbit, scroll to zoom'}
           </p>
         </div>
 
@@ -159,7 +166,7 @@ export const StadiumBrowser3D: React.FC<StadiumBrowser3DProps> = ({
           className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-emerald-500 text-slate-950 font-bold text-sm hover:bg-emerald-400"
         >
           <Check className="w-4 h-4" />
-          <span>Select {activeStadium.name}</span>
+          <span>{isRtl ? `اختيار ${activeStadium.name}` : `Select ${activeStadium.name}`}</span>
         </button>
       </div>
 

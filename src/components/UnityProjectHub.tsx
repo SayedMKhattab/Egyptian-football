@@ -24,6 +24,7 @@ import androidBuildRaw from '../../WORLD-FOOTBALL-3D/Assets/Scripts/Build/Androi
 import pushScriptRaw from '../../WORLD-FOOTBALL-3D/push-to-github.sh?raw';
 
 interface UnityProjectHubProps {
+  lang?: 'en' | 'ar';
   onBack: () => void;
 }
 
@@ -55,7 +56,8 @@ const UNITY_FILES: Array<{ path: string; content: string }> = [
 
 const ALL_INSPECTABLE_FILES = [...ROOT_GITHUB_WORKFLOWS, ...UNITY_FILES];
 
-export const UnityProjectHub: React.FC<UnityProjectHubProps> = ({ onBack }) => {
+export const UnityProjectHub: React.FC<UnityProjectHubProps> = ({ lang = 'en', onBack }) => {
+  const isRtl = lang === 'ar';
   const [selectedPath, setSelectedPath] = useState(ALL_INSPECTABLE_FILES[0].path);
   const [downloading, setDownloading] = useState(false);
   const [repoUrl, setRepoUrl] = useState('https://github.com/YOUR_USERNAME/WORLD-FOOTBALL-3D.git');
@@ -102,13 +104,15 @@ export const UnityProjectHub: React.FC<UnityProjectHubProps> = ({ onBack }) => {
             className="flex items-center gap-2 text-xs font-medium text-slate-400 hover:text-white mb-2"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back</span>
+            <span>{isRtl ? 'رجوع' : 'Back'}</span>
           </button>
           <h1 className="font-display text-4xl font-bold text-white">
-            Unity 6 LTS Source & GitHub Actions Android APK
+            {isRtl ? 'بناء الأندرويد APK وملفات المصدر' : 'Android APK Build & Unity 6 Source'}
           </h1>
           <p className="text-sm text-slate-400">
-            Root GitHub Actions workflows (.github/workflows/) + Unity 6 Android C# architecture
+            {isRtl
+              ? 'ملف البناء الجاهز لـ GitHub Actions لإخراج APK أندرويد مباشرةً'
+              : 'Root GitHub Actions workflow (.github/workflows/build.yml) + Unity 6 Android C# architecture'}
           </p>
         </div>
 
@@ -118,7 +122,11 @@ export const UnityProjectHub: React.FC<UnityProjectHubProps> = ({ onBack }) => {
           className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-emerald-500 text-slate-950 font-bold text-sm hover:bg-emerald-400 disabled:opacity-60"
         >
           <Download className="w-4 h-4" />
-          <span>{downloading ? 'Packaging ZIP...' : 'Download WORLD-FOOTBALL-3D.zip'}</span>
+          <span>
+            {downloading
+              ? isRtl ? 'جاري التجهيز...' : 'Packaging ZIP...'
+              : isRtl ? 'تحميل WORLD-FOOTBALL-3D.zip' : 'Download WORLD-FOOTBALL-3D.zip'}
+          </span>
         </button>
       </div>
 
@@ -130,7 +138,7 @@ export const UnityProjectHub: React.FC<UnityProjectHubProps> = ({ onBack }) => {
             <span>Root & Standalone GitHub Build Workflows Ready</span>
           </div>
           <p className="text-xs text-slate-300 leading-relaxed">
-            One manual GitHub Actions workflow lives at <span className="text-white font-mono">/.github/workflows/build.yml</span> so it never auto-fails on push. Open <span className="text-white font-semibold">Actions → Run workflow</span> to build <span className="text-white font-mono">web-dist</span> immediately, or add <span className="text-white font-mono">UNITY_LICENSE</span>, <span className="text-white font-mono">UNITY_EMAIL</span>, and <span className="text-white font-mono">UNITY_PASSWORD</span> in GitHub Secrets to build <span className="text-white font-mono">android-apk-debug</span> / <span className="text-white font-mono">android-apk-release</span>.
+            Run <span className="text-white font-semibold">Actions → Build World Football 3D APK → Run workflow</span> with <span className="text-white font-mono">android-apk</span> to compile a real installable Android <span className="text-white font-mono">.apk</span> via Capacitor + Gradle with <span className="text-emerald-400 font-semibold">zero secrets required</span> (landscape fullscreen, offline WebGL). Optionally switch to <span className="text-white font-mono">unity-android-apk-*</span> if using Unity secrets.
           </p>
         </div>
 

@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { ArrowLeft, Check, RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
-import type { HairStyle, KitColors, KitSlot, PlayerData, TeamData } from '../types/football';
+import type { HairStyle, KitColors, KitSlot, LanguageCode, PlayerData, TeamData } from '../types/football';
 import {
   applyKitToRig,
   buildArticulatedPlayer,
@@ -12,6 +12,7 @@ import {
 
 interface KitSkinStudio3DProps {
   teams: TeamData[];
+  lang?: LanguageCode;
   onSaveTeamKitAndPlayer: (teamId: string, kitSlot: KitSlot, kit: KitColors, player: PlayerData) => void;
   onBack: () => void;
 }
@@ -23,9 +24,11 @@ const HAIR_STYLES: HairStyle[] = ['Short', 'Fade', 'Afro', 'Curly', 'Long', 'Bal
 
 export const KitSkinStudio3D: React.FC<KitSkinStudio3DProps> = ({
   teams,
+  lang = 'en',
   onSaveTeamKitAndPlayer,
   onBack,
 }) => {
+  const isRtl = lang === 'ar';
   const [teamId, setTeamId] = useState(teams[0].id);
   const activeTeam = teams.find((t) => t.id === teamId) || teams[0];
   const [kitSlot, setKitSlot] = useState<KitSlot>('home');
@@ -183,11 +186,15 @@ export const KitSkinStudio3D: React.FC<KitSkinStudio3DProps> = ({
             className="flex items-center gap-2 text-xs font-medium text-slate-400 hover:text-white mb-2"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back</span>
+            <span>{isRtl ? 'رجوع' : 'Back'}</span>
           </button>
-          <h1 className="font-display text-4xl font-bold text-white">3D Player Skin & Kit Studio</h1>
+          <h1 className="font-display text-4xl font-bold text-white">
+            {isRtl ? 'استوديو الأطقم والمظهر ثلاثي الأبعاد' : '3D Player Skin & Kit Studio'}
+          </h1>
           <p className="text-sm text-slate-400">
-            Modular material customization · Drag 3D player to inspect 360° before applying
+            {isRtl
+              ? 'اسحب اللاعب للمعاينة بزاوية 360° قبل الحفظ'
+              : 'Modular material customization · Drag 3D player to inspect 360° before applying'}
           </p>
         </div>
         <button
@@ -195,7 +202,11 @@ export const KitSkinStudio3D: React.FC<KitSkinStudio3DProps> = ({
           className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-emerald-500 text-slate-950 font-bold text-sm hover:bg-emerald-400"
         >
           <Check className="w-4 h-4" />
-          <span>{savedNotice ? 'Applied & Saved Locally' : 'Apply & Save Kit'}</span>
+          <span>
+            {savedNotice
+              ? isRtl ? 'تم الحفظ محلياً' : 'Applied & Saved Locally'
+              : isRtl ? 'تطبيق وحفظ الطقم' : 'Apply & Save Kit'}
+          </span>
         </button>
       </div>
 

@@ -25,6 +25,7 @@ export const LocalMultiplayerHub: React.FC<LocalMultiplayerHubProps> = ({
   onStartLocalTwoPlayerMatch,
   onBack,
 }) => {
+  const isRtl = settings.language.code === 'ar';
   const [method, setMethod] = useState<TransportMethod>(settings.network.preferredMethod);
   const [roomMode, setRoomMode] = useState<'Host' | 'Join'>('Host');
   const [roomName, setRoomName] = useState(`${settings.network.deviceAlias}-Room`);
@@ -53,11 +54,15 @@ export const LocalMultiplayerHub: React.FC<LocalMultiplayerHubProps> = ({
             className="flex items-center gap-2 text-xs font-medium text-slate-400 hover:text-white mb-2"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back</span>
+            <span>{isRtl ? 'رجوع' : 'Back'}</span>
           </button>
-          <h1 className="font-display text-4xl font-bold text-white">Local Multiplayer (No Internet)</h1>
+          <h1 className="font-display text-4xl font-bold text-white">
+            {isRtl ? 'اللعب الجماعي المحلي (بدون إنترنت)' : 'Local Multiplayer (No Internet)'}
+          </h1>
           <p className="text-sm text-slate-400">
-            Host-authoritative simulation · Timestamped inputs · Prediction & snapshot reconciliation
+            {isRtl
+              ? 'مزامنة محلية بدون إنترنت عبر Wi-Fi Direct أو البلوتوث أو جهاز مشترك'
+              : 'Host-authoritative simulation · Timestamped inputs · Prediction & snapshot reconciliation'}
           </p>
         </div>
 
@@ -66,7 +71,7 @@ export const LocalMultiplayerHub: React.FC<LocalMultiplayerHubProps> = ({
           className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-emerald-500 text-slate-950 font-bold text-sm hover:bg-emerald-400"
         >
           <Play className="w-4 h-4 fill-current" />
-          <span>Play 2-Player Shared Keyboard Match</span>
+          <span>{isRtl ? 'ابدأ مباراة لاعبين على نفس الجهاز' : 'Play 2-Player Shared Keyboard Match'}</span>
         </button>
       </div>
 

@@ -1147,6 +1147,13 @@ export const MatchCanvas3D: React.FC<MatchCanvas3DProps> = ({
       {/* Top Broadcast Scoreboard & Match Controls */}
       <div className="pointer-events-none absolute top-4 inset-x-4 z-20 flex items-start justify-between gap-4">
         <div className="pointer-events-auto flex items-center bg-[#0c111a]/92 border border-white/10 rounded-lg overflow-hidden shadow-lg">
+          <div className="flex items-center px-2.5 py-1.5 border-e border-white/10 bg-slate-950/60">
+            <img
+              src="/assets/branding/egyptian_football_crest.png"
+              alt="Logo"
+              className="w-6 h-6 object-contain"
+            />
+          </div>
           <div className="flex items-center gap-2 px-3 py-2 border-e border-white/10">
             <span
               className="w-2.5 h-5 rounded-sm"
@@ -1266,7 +1273,7 @@ export const MatchCanvas3D: React.FC<MatchCanvas3DProps> = ({
             onClick={handlePenaltyKickButton}
             className="px-5 py-2 rounded-lg bg-emerald-500 text-slate-950 font-semibold text-sm hover:bg-emerald-400"
           >
-            Strike Penalty ({penaltyScore.turn.toUpperCase()})
+            {copy.hud.strikePenalty} ({penaltyScore.turn.toUpperCase()})
           </button>
         </div>
       )}
@@ -1335,17 +1342,7 @@ export const MatchCanvas3D: React.FC<MatchCanvas3DProps> = ({
       {/* Bottom Desktop Keyboard Hint Strip */}
       {!settings.controls.showOnScreenTouch && !paused && phase !== 'HalfTime' && phase !== 'FullTime' && (
         <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-3 px-4 py-2 rounded-lg bg-[#0c111a]/82 border border-white/10 text-[11px] text-slate-300 whitespace-nowrap">
-          <span>Move: WASD</span>
-          <span>·</span>
-          <span>Pass: E</span>
-          <span>·</span>
-          <span>Through: Q</span>
-          <span>·</span>
-          <span>Shoot: Space</span>
-          <span>·</span>
-          <span>Switch: C or Click Player</span>
-          <span>·</span>
-          <span>Signals: 1–5</span>
+          <span>{copy.hud.hints}</span>
         </div>
       )}
 
@@ -1373,12 +1370,12 @@ export const MatchCanvas3D: React.FC<MatchCanvas3DProps> = ({
           {/* Right Action Buttons respecting custom coordinates */}
           {(
             [
-              { key: 'shoot', label: 'SHOOT', color: 'bg-rose-500/85', action: () => { touchStateRef.current.shoot = true; } },
-              { key: 'pass', label: 'PASS', color: 'bg-emerald-500/85', action: () => { touchStateRef.current.pass = true; } },
-              { key: 'through', label: 'THRU', color: 'bg-sky-500/85', action: () => { touchStateRef.current.through = true; } },
-              { key: 'sprint', label: 'RUN', color: 'bg-amber-500/85', hold: true },
-              { key: 'switch', label: 'SW', color: 'bg-slate-700/85', action: () => { touchStateRef.current.switchPlayer = true; } },
-              { key: 'tackle', label: 'TCK', color: 'bg-orange-500/85', action: () => { touchStateRef.current.tackle = true; } },
+              { key: 'shoot', label: isRtl ? 'تسديد' : 'SHOOT', color: 'bg-rose-500/85', action: () => { touchStateRef.current.shoot = true; } },
+              { key: 'pass', label: isRtl ? 'تمرير' : 'PASS', color: 'bg-emerald-500/85', action: () => { touchStateRef.current.pass = true; } },
+              { key: 'through', label: isRtl ? 'بينية' : 'THRU', color: 'bg-sky-500/85', action: () => { touchStateRef.current.through = true; } },
+              { key: 'sprint', label: isRtl ? 'جري' : 'RUN', color: 'bg-amber-500/85', hold: true },
+              { key: 'switch', label: isRtl ? 'تبديل' : 'SW', color: 'bg-slate-700/85', action: () => { touchStateRef.current.switchPlayer = true; } },
+              { key: 'tackle', label: isRtl ? 'قطع' : 'TCK', color: 'bg-orange-500/85', action: () => { touchStateRef.current.tackle = true; } },
             ] as const
           ).map((btn) => {
             const rect = settings.controls.buttons[btn.key];
@@ -1420,15 +1417,24 @@ export const MatchCanvas3D: React.FC<MatchCanvas3DProps> = ({
         <div className="absolute inset-0 z-40 flex items-center justify-center bg-slate-950/82 p-4">
           <div className="w-full max-w-xl bg-[#0e1420] border border-white/12 rounded-xl p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b border-white/10 pb-4 mb-5">
-              <div>
-                <p className="text-xs text-emerald-400 font-semibold">{stadium.name}</p>
-                <h2 className="font-display text-3xl font-bold text-white">
-                  {phase === 'HalfTime'
-                    ? copy.hud.halfTime
-                    : phase === 'FullTime'
-                    ? copy.hud.fullTime
-                    : copy.hud.paused}
-                </h2>
+              <div className="flex items-center gap-3">
+                <img
+                  src="/assets/branding/egyptian_football_crest.png"
+                  alt="Egyptian Football"
+                  className="w-11 h-11 object-contain"
+                />
+                <div>
+                  <p className="text-xs text-emerald-400 font-semibold">
+                    {stadium.name} · {copy.studioCredit}
+                  </p>
+                  <h2 className="font-display text-3xl font-bold text-white">
+                    {phase === 'HalfTime'
+                      ? copy.hud.halfTime
+                      : phase === 'FullTime'
+                      ? copy.hud.fullTime
+                      : copy.hud.paused}
+                  </h2>
+                </div>
               </div>
               <div className="font-mono-tabular text-3xl font-bold text-white">
                 {homeTeam.shortName} {stats.homeGoals} - {stats.awayGoals} {awayTeam.shortName}
@@ -1438,12 +1444,12 @@ export const MatchCanvas3D: React.FC<MatchCanvas3DProps> = ({
             {/* Live Match Statistics */}
             <div className="space-y-2.5 mb-6 text-sm">
               {[
-                ['Possession', `${homePossPct}%`, `${awayPossPct}%`],
-                ['Shots (On Target)', `${stats.homeShots} (${stats.homeShotsOnTarget})`, `${stats.awayShots} (${stats.awayShotsOnTarget})`],
-                ['Expected Goals (xG)', stats.homeXG.toFixed(2), stats.awayXG.toFixed(2)],
-                ['Passes Completed', String(stats.homePasses), String(stats.awayPasses)],
-                ['Corners', String(stats.homeCorners), String(stats.awayCorners)],
-                ['Fouls / Yellow Cards', `${stats.homeFouls} / ${stats.homeYellowCards}`, `${stats.awayFouls} / ${stats.awayYellowCards}`],
+                [copy.hud.possession, `${homePossPct}%`, `${awayPossPct}%`],
+                [copy.hud.shots, `${stats.homeShots} (${stats.homeShotsOnTarget})`, `${stats.awayShots} (${stats.awayShotsOnTarget})`],
+                [copy.hud.xg, stats.homeXG.toFixed(2), stats.awayXG.toFixed(2)],
+                [copy.hud.passes, String(stats.homePasses), String(stats.awayPasses)],
+                [copy.hud.corners, String(stats.homeCorners), String(stats.awayCorners)],
+                [copy.hud.foulsCards, `${stats.homeFouls} / ${stats.homeYellowCards}`, `${stats.awayFouls} / ${stats.awayYellowCards}`],
               ].map(([label, hVal, aVal]) => (
                 <div key={label} className="grid grid-cols-3 items-center py-1.5 border-b border-white/5 tabular-nums">
                   <span className="font-semibold text-white">{hVal}</span>
@@ -1460,7 +1466,7 @@ export const MatchCanvas3D: React.FC<MatchCanvas3DProps> = ({
                   className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-emerald-500 text-slate-950 font-semibold text-sm hover:bg-emerald-400"
                 >
                   <Play className="w-4 h-4" />
-                  <span>Start 2nd Half</span>
+                  <span>{copy.hud.startSecondHalf}</span>
                 </button>
               )}
               {paused && phase !== 'HalfTime' && phase !== 'FullTime' && (

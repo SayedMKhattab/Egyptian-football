@@ -1,0 +1,9 @@
+{
+	"appId": "com.worldfootball3d.app",
+	"appName": "WORLD FOOTBALL 3D",
+	"webDir": "dist",
+	"android": {
+		"backgroundColor": "#080b10",
+		"allowMixedContent": true
+	}
+}

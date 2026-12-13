@@ -5,6 +5,7 @@ import type {
   CareerStanding,
   ChallengeItem,
   GameModeId,
+  LanguageCode,
   TeamData,
 } from '../types/football';
 
@@ -13,6 +14,7 @@ interface CompetitionsHubProps {
   teams: TeamData[];
   career: CareerSave | null;
   challenges: ChallengeItem[];
+  lang?: LanguageCode;
   onSaveCareer: (career: CareerSave | null) => void;
   onLaunchMatch: (homeId: string, awayId: string, mode: GameModeId, onFinished?: (hg: number, ag: number) => void) => void;
   onBack: () => void;
@@ -77,10 +79,12 @@ export const CompetitionsHub: React.FC<CompetitionsHubProps> = ({
   teams,
   career,
   challenges,
+  lang = 'en',
   onSaveCareer,
   onLaunchMatch,
   onBack,
 }) => {
+  const isRtl = lang === 'ar';
   const [tab, setTab] = useState<'career' | 'challenges'>(
     initialMode === 'SkillChallenges' ? 'challenges' : 'career'
   );
@@ -153,11 +157,15 @@ export const CompetitionsHub: React.FC<CompetitionsHubProps> = ({
             className="flex items-center gap-2 text-xs font-medium text-slate-400 hover:text-white mb-2"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back</span>
+            <span>{isRtl ? 'رجوع' : 'Back'}</span>
           </button>
-          <h1 className="font-display text-4xl font-bold text-white">Competitions, Career & Challenges</h1>
+          <h1 className="font-display text-4xl font-bold text-white">
+            {isRtl ? 'البطولات والمسيرة والتحديات' : 'Competitions, Career & Challenges'}
+          </h1>
           <p className="text-sm text-slate-400">
-            Offline Career, World Cup, Domestic League, Manager Tactics & Daily Football Challenges
+            {isRtl
+              ? 'مسيرة النادي، كأس العالم، الدوري، وضع المدير الفني والتحديات بدون إنترنت'
+              : 'Offline Career, World Cup, Domestic League, Manager Tactics & Daily Football Challenges'}
           </p>
         </div>
 
@@ -170,7 +178,7 @@ export const CompetitionsHub: React.FC<CompetitionsHubProps> = ({
                 : 'bg-[#0e1420] text-slate-300 border-white/10'
             }`}
           >
-            Career & Tournaments
+            {isRtl ? 'المسيرة والبطولات' : 'Career & Tournaments'}
           </button>
           <button
             onClick={() => setTab('challenges')}
@@ -180,7 +188,7 @@ export const CompetitionsHub: React.FC<CompetitionsHubProps> = ({
                 : 'bg-[#0e1420] text-slate-300 border-white/10'
             }`}
           >
-            Skill & Daily Challenges
+            {isRtl ? 'تحديات المهارة اليومية' : 'Skill & Daily Challenges'}
           </button>
         </div>
       </div>

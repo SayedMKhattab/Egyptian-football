@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import { ArrowLeft, Download, Plus, Save, Upload } from 'lucide-react';
 import { LEAGUES } from '../data/worldDatabase';
-import type { FormationId, PlayerData, PlayerPosition, TacticalStyle, TeamData } from '../types/football';
+import type { FormationId, LanguageCode, PlayerData, PlayerPosition, TacticalStyle, TeamData } from '../types/football';
 import { persistence } from '../systems/localPersistence';
 
 interface TeamPlayerEditorProps {
   teams: TeamData[];
+  lang?: LanguageCode;
   onSaveTeams: (teams: TeamData[]) => void;
   onBack: () => void;
 }
@@ -24,9 +25,11 @@ const TACTICS: TacticalStyle[] = [
 
 export const TeamPlayerEditor: React.FC<TeamPlayerEditorProps> = ({
   teams,
+  lang = 'en',
   onSaveTeams,
   onBack,
 }) => {
+  const isRtl = lang === 'ar';
   const [selectedTeamId, setSelectedTeamId] = useState(teams[0].id);
   const [selectedPlayerIdx, setSelectedPlayerIdx] = useState(0);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -165,11 +168,15 @@ export const TeamPlayerEditor: React.FC<TeamPlayerEditorProps> = ({
             className="flex items-center gap-2 text-xs font-medium text-slate-400 hover:text-white mb-2"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back</span>
+            <span>{isRtl ? 'رجوع' : 'Back'}</span>
           </button>
-          <h1 className="font-display text-4xl font-bold text-white">Team, Player & Database Studio</h1>
+          <h1 className="font-display text-4xl font-bold text-white">
+            {isRtl ? 'محرر الفرق واللاعبين وقاعدة البيانات' : 'Team, Player & Database Studio'}
+          </h1>
           <p className="text-sm text-slate-400">
-            Create custom clubs, edit player attributes, and import/export modular JSON datasets
+            {isRtl
+              ? 'أنشئ أندية مخصصة وعدّل قدرات اللاعبين واستورد/صدّر البيانات'
+              : 'Create custom clubs, edit player attributes, and import/export modular JSON datasets'}
           </p>
         </div>
 
@@ -182,7 +189,7 @@ export const TeamPlayerEditor: React.FC<TeamPlayerEditorProps> = ({
             className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-500 text-slate-950 font-bold text-xs hover:bg-emerald-400"
           >
             <Plus className="w-4 h-4" />
-            <span>New Custom Team</span>
+            <span>{isRtl ? 'إنشاء فريق مخصص' : 'New Custom Team'}</span>
           </button>
         </div>
       </div>
@@ -191,9 +198,9 @@ export const TeamPlayerEditor: React.FC<TeamPlayerEditorProps> = ({
       <div className="flex gap-2 mb-6">
         {(
           [
-            ['squad', 'Squad & Player Editor'],
-            ['leagues', 'World Leagues Structure'],
-            ['dataset', 'Dataset Import & Backup'],
+            ['squad', isRtl ? 'تعديل التشكيلة واللاعبين' : 'Squad & Player Editor'],
+            ['leagues', isRtl ? 'الدوريات العالمية' : 'World Leagues Structure'],
+            ['dataset', isRtl ? 'النسخ الاحتياطي والاستيراد' : 'Dataset Import & Backup'],
           ] as const
         ).map(([id, label]) => (
           <button

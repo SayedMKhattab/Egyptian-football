@@ -83,7 +83,10 @@ export function getDefaultSettings(): GameSettings {
       },
     },
     language: {
-      code: 'en',
+      code:
+        typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('ar')
+          ? 'ar'
+          : 'ar',
     },
     network: {
       preferredMethod: 'WifiDirect',

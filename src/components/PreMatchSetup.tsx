@@ -26,13 +26,13 @@ interface PreMatchSetupProps {
   onBack: () => void;
 }
 
-const DIFFICULTIES: Array<{ id: DifficultyLevel; summary: string }> = [
-  { id: 'Beginner', summary: 'Relaxed pressing, slower AI reaction, forgiving shooting variance' },
-  { id: 'Amateur', summary: 'Light defensive marking and standard goalkeeper anticipation' },
-  { id: 'SemiPro', summary: 'Balanced passing accuracy and moderate midfield pressing' },
-  { id: 'Professional', summary: 'Tactical compactness, accurate through balls, alert goalkeeper' },
-  { id: 'WorldClass', summary: 'High pressing discipline, tight passing lanes, sharp GK reflexes' },
-  { id: 'Legendary', summary: 'Near-instant decision making, clinical finishing, elite GK reading' },
+const DIFFICULTIES: Array<{ id: DifficultyLevel; ar: string; summaryEn: string; summaryAr: string }> = [
+  { id: 'Beginner', ar: 'مبتدئ', summaryEn: 'Relaxed pressing, slower AI reaction, forgiving shooting variance', summaryAr: 'ضغط هادئ، رد فعل أبطأ، وتسديد أسهل' },
+  { id: 'Amateur', ar: 'هاوٍ', summaryEn: 'Light defensive marking and standard goalkeeper anticipation', summaryAr: 'رقابة دفاعية خفيفة وتمركز حارس قياسي' },
+  { id: 'SemiPro', ar: 'نصف محترف', summaryEn: 'Balanced passing accuracy and moderate midfield pressing', summaryAr: 'دقة تمرير متوازنة وضغط متوسط في الوسط' },
+  { id: 'Professional', ar: 'محترف', summaryEn: 'Tactical compactness, accurate through balls, alert goalkeeper', summaryAr: 'تنظيم تكتيكي محكم وتمريرات بينية دقيقة وحارس يقظ' },
+  { id: 'WorldClass', ar: 'عالمي', summaryEn: 'High pressing discipline, tight passing lanes, sharp GK reflexes', summaryAr: 'ضغط عالٍ منظم وإغلاق مساحات التمرير وردود فعل سريعة' },
+  { id: 'Legendary', ar: 'أسطوري', summaryEn: 'Near-instant decision making, clinical finishing, elite GK reading', summaryAr: 'قرارات شبه فورية وإنهاء حاسم وقراءة نخبوية من الحارس' },
 ];
 
 const HALF_DURATIONS = [2, 3, 4, 5, 6, 8, 10, 15];
@@ -60,6 +60,7 @@ export const PreMatchSetup: React.FC<PreMatchSetupProps> = ({
   onBack,
 }) => {
   const lang = settings.language.code;
+  const isRtl = lang === 'ar';
   const copy = t(lang);
   const homeTeam = teams.find((tm) => tm.id === config.homeTeamId) || teams[0];
   const awayTeam = teams.find((tm) => tm.id === config.awayTeamId) || teams[1] || teams[0];
@@ -168,7 +169,7 @@ export const PreMatchSetup: React.FC<PreMatchSetupProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1.5">Formation</label>
+                  <label className="block text-xs text-slate-400 mb-1.5">{copy.preMatch.formation}</label>
                   <select
                     value={item.team.formation}
                     onChange={(e) =>
@@ -185,7 +186,7 @@ export const PreMatchSetup: React.FC<PreMatchSetupProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1.5">Tactical Style</label>
+                  <label className="block text-xs text-slate-400 mb-1.5">{copy.preMatch.tacticalStyle}</label>
                   <select
                     value={item.team.tactics}
                     onChange={(e) =>
@@ -224,18 +225,20 @@ export const PreMatchSetup: React.FC<PreMatchSetupProps> = ({
                       : 'bg-slate-950 border-white/10 text-slate-300 hover:border-white/25'
                   }`}
                 >
-                  {d.id}
+                  {isRtl ? d.ar : d.id}
                 </button>
               ))}
             </div>
-            <p className="text-xs text-slate-400 mt-2.5 leading-relaxed">{selectedDiff.summary}</p>
+            <p className="text-xs text-slate-400 mt-2.5 leading-relaxed">
+              {isRtl ? selectedDiff.summaryAr : selectedDiff.summaryEn}
+            </p>
           </div>
 
           <div className="border-t border-white/10 pt-4">
             <div className="flex items-center justify-between mb-2">
               <h3 className="text-sm font-semibold text-white">{copy.preMatch.halfDuration}</h3>
               <span className="font-mono-tabular text-xs text-emerald-400">
-                {config.halfDurationMinutes} min / half
+                {config.halfDurationMinutes} {copy.preMatch.minPerHalf}
               </span>
             </div>
             <div className="flex flex-wrap gap-1.5 mb-3">
@@ -250,12 +253,12 @@ export const PreMatchSetup: React.FC<PreMatchSetupProps> = ({
                       : 'bg-slate-950 text-slate-300 border border-white/10'
                   }`}
                 >
-                  {mins}m
+                  {mins}{isRtl ? 'د' : 'm'}
                 </button>
               ))}
             </div>
             <label className="flex items-center justify-between text-xs text-slate-400">
-              <span>Custom duration (1–45m):</span>
+              <span>{copy.preMatch.customDuration}</span>
               <input
                 type="number"
                 min={1}
@@ -293,7 +296,11 @@ export const PreMatchSetup: React.FC<PreMatchSetupProps> = ({
           <div>
             <h3 className="text-sm font-semibold text-white mb-2">{copy.preMatch.timeOfDay}</h3>
             <div className="grid grid-cols-3 gap-2">
-              {(['Day', 'Dusk', 'Night'] as TimeOfDay[]).map((tod) => (
+              {([
+                ['Day', isRtl ? 'نهار' : 'Day'],
+                ['Dusk', isRtl ? 'غروب' : 'Dusk'],
+                ['Night', isRtl ? 'ليل' : 'Night'],
+              ] as Array<[TimeOfDay, string]>).map(([tod, label]) => (
                 <button
                   key={tod}
                   type="button"
@@ -304,7 +311,7 @@ export const PreMatchSetup: React.FC<PreMatchSetupProps> = ({
                       : 'bg-slate-950 border-white/10 text-slate-300'
                   }`}
                 >
-                  {tod}
+                  {label}
                 </button>
               ))}
             </div>
@@ -313,7 +320,12 @@ export const PreMatchSetup: React.FC<PreMatchSetupProps> = ({
           <div>
             <h3 className="text-sm font-semibold text-white mb-2">{copy.preMatch.weather}</h3>
             <div className="grid grid-cols-2 gap-2">
-              {(['Clear', 'Overcast', 'Rain', 'Fog'] as WeatherType[]).map((w) => (
+              {([
+                ['Clear', isRtl ? 'صافي' : 'Clear'],
+                ['Overcast', isRtl ? 'غائم' : 'Overcast'],
+                ['Rain', isRtl ? 'ممطر' : 'Rain'],
+                ['Fog', isRtl ? 'ضباب' : 'Fog'],
+              ] as Array<[WeatherType, string]>).map(([w, label]) => (
                 <button
                   key={w}
                   type="button"
@@ -324,7 +336,7 @@ export const PreMatchSetup: React.FC<PreMatchSetupProps> = ({
                       : 'bg-slate-950 border-white/10 text-slate-300'
                   }`}
                 >
-                  {w}
+                  {label}
                 </button>
               ))}
             </div>
@@ -374,7 +386,7 @@ export const PreMatchSetup: React.FC<PreMatchSetupProps> = ({
 
           <div className="pt-2 flex items-center gap-2 text-xs text-slate-400">
             <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-            <span>Weather affects ball bounce, turf friction, and stadium lighting.</span>
+            <span>{copy.preMatch.weatherNote}</span>
           </div>
         </div>
       </div>
