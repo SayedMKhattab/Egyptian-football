@@ -197,8 +197,9 @@ export const LocalMultiplayerHub: React.FC<LocalMultiplayerHubProps> = ({
                   Web Browser Sandbox Detected — Android P2P Hardware Required for Device Radio
                 </p>
                 <p className="text-xs text-slate-400 max-w-lg mx-auto leading-relaxed">
-                  Standard web browsers cannot open raw Android Wi-Fi Direct (`WifiP2pManager`), UDP multicast sockets, or Bluetooth Classic RFCOMM servers. The complete native C# + Android Java bridge implementation is included in{' '}
-                  <span className="text-emerald-400 font-mono">Assets/Scripts/Multiplayer/</span> inside the Unity & APK hub.
+                  {isRtl
+                    ? 'متصفحات الويب لا تفتح اتصال Wi-Fi Direct أو البلوتوث مباشرة؛ يمكنك اللعب محلياً فوراً عبر لوحة المفاتيح المشتركة أو في نسخة الأندرويد الكاملة.'
+                    : 'Standard web browsers cannot open raw Android Wi-Fi Direct or Bluetooth RFCOMM sockets. Full device radio multiplayer runs in the native Android APK.'}
                 </p>
                 <p className="text-xs text-slate-300">
                   To play 2-player head-to-head immediately in this browser preview, use{' '}

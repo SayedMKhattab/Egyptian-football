@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Download, Plus, Save, Upload } from 'lucide-react';
+import { ArrowLeft, Plus, Save, Upload } from 'lucide-react';
 import { LEAGUES } from '../data/worldDatabase';
 import type { FormationId, LanguageCode, PlayerData, PlayerPosition, TacticalStyle, TeamData } from '../types/football';
 import { persistence } from '../systems/localPersistence';
@@ -121,18 +121,6 @@ export const TeamPlayerEditor: React.FC<TeamPlayerEditorProps> = ({
     updateTeam({ ...activeTeam, players: [...activeTeam.players, newP] });
     setSelectedPlayerIdx(activeTeam.players.length);
     notify('Added custom player to squad.');
-  };
-
-  const handleExportBackup = () => {
-    const json = persistence.exportFullBackupJson();
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'world-football-3d-database-backup.json';
-    a.click();
-    URL.revokeObjectURL(url);
-    notify('Exported offline database & save backup JSON.');
   };
 
   const handleImportDataset = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -475,24 +463,20 @@ export const TeamPlayerEditor: React.FC<TeamPlayerEditorProps> = ({
       {tab === 'dataset' && (
         <div className="bg-[#0e1420] border border-white/10 rounded-xl p-6 max-w-2xl space-y-5">
           <div>
-            <h3 className="text-base font-bold text-white mb-1">Modular Dataset Import & Offline Backup</h3>
+            <h3 className="text-base font-bold text-white mb-1">
+              {isRtl ? 'استيراد بيانات الفرق' : 'Team Dataset Import'}
+            </h3>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Export your complete offline save (custom teams, edited players, settings, career progress) or import a JSON team roster dataset compatible with the Unity WorldFootballDatabase schema.
+              {isRtl
+                ? 'يمكنك استيراد ملف JSON مخصص لتحديث قوائم الأندية واللاعبين محلياً.'
+                : 'Import a custom JSON team roster dataset to update clubs and players offline.'}
             </p>
           </div>
 
           <div className="flex flex-wrap gap-3">
-            <button
-              onClick={handleExportBackup}
-              className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-500 text-slate-950 font-bold text-xs hover:bg-emerald-400"
-            >
-              <Download className="w-4 h-4" />
-              <span>Export Full JSON Backup</span>
-            </button>
-
             <label className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-slate-800 text-white font-medium text-xs hover:bg-slate-700 cursor-pointer">
               <Upload className="w-4 h-4 text-sky-400" />
-              <span>Import Team Dataset / Backup JSON</span>
+              <span>{isRtl ? 'استيراد ملف الفرق JSON' : 'Import Team Dataset JSON'}</span>
               <input type="file" accept=".json" onChange={handleImportDataset} className="hidden" />
             </label>
           </div>

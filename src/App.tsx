@@ -1,13 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ArrowLeftRight,
   Award,
-  Code2,
+  Coins,
   Compass,
   Globe,
   Play,
   Settings,
   Shirt,
   Shield,
+  ShoppingBag,
   Target,
   Trophy,
   Users,
@@ -18,7 +20,9 @@ import { t } from './data/localization';
 import {
   getDefaultMatchConfig,
   persistence,
+  xpNeededForLevel,
   type SavedMatchResult,
+  type UserEconomy,
 } from './systems/localPersistence';
 import { audioEngine } from './systems/audioEngine';
 import type {
@@ -44,7 +48,8 @@ import { TeamPlayerEditor } from './components/TeamPlayerEditor';
 import { CompetitionsHub } from './components/CompetitionsHub';
 import { LocalMultiplayerHub } from './components/LocalMultiplayerHub';
 import { SettingsModal } from './components/SettingsModal';
-import { UnityProjectHub } from './components/UnityProjectHub';
+import { StoreHub } from './components/StoreHub';
+import { TransferMarketHub } from './components/TransferMarketHub';
 
 type ActiveScreen =
   | 'Menu'
@@ -55,7 +60,8 @@ type ActiveScreen =
   | 'TeamEditor'
   | 'Competitions'
   | 'Multiplayer'
-  | 'UnityHub';
+  | 'Store'
+  | 'Transfers';
 
 export default function App() {
   const [settings, setSettings] = useState<GameSettings>(() => persistence.loadSettings());
@@ -63,12 +69,14 @@ export default function App() {
   const [career, setCareer] = useState<CareerSave | null>(() => persistence.loadCareer());
   const [challenges] = useState<ChallengeItem[]>(() => persistence.loadChallenges());
   const [results, setResults] = useState<SavedMatchResult[]>(() => persistence.loadResults());
+  const [economy, setEconomy] = useState<UserEconomy>(() => persistence.loadEconomy());
   const [matchConfig, setMatchConfig] = useState<MatchConfig>(() => getDefaultMatchConfig());
 
   const [showSplash, setShowSplash] = useState(true);
   const [screen, setScreen] = useState<ActiveScreen>('Menu');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [compInitialMode, setCompInitialMode] = useState<GameModeId>('Career');
+  const [lastRewardMsg, setLastRewardMsg] = useState<string | null>(null);
   const [careerMatchCallback, setCareerMatchCallback] = useState<
     ((hg: number, ag: number) => void) | null
   >(null);
@@ -96,6 +104,11 @@ export default function App() {
   const handleSaveTeams = (next: TeamData[]) => {
     setTeams(next);
     persistence.saveTeams(next);
+  };
+
+  const handleSaveEconomy = (next: UserEconomy) => {
+    setEconomy(next);
+    persistence.saveEconomy(next);
   };
 
   const handleSaveCareer = (next: CareerSave | null) => {
@@ -187,18 +200,23 @@ export default function App() {
       stadiumName: activeStadium.name,
     });
     setResults(updated);
+
+    const reward = persistence.awardMatchRewards(stats.homeGoals, stats.awayGoals);
+    setEconomy(reward.economy);
+    setLastRewardMsg(
+      isRtl
+        ? `+${reward.coinsEarned} عملة · +${reward.xpEarned} خبرة${reward.leveledUp ? ` · ترقيت للمستوى ${reward.economy.level}!` : ''}`
+        : `+${reward.coinsEarned} Coins · +${reward.xpEarned} XP${reward.leveledUp ? ` · Level ${reward.economy.level}!` : ''}`
+    );
+
     if (careerMatchCallback) {
       careerMatchCallback(stats.homeGoals, stats.awayGoals);
       setCareerMatchCallback(null);
     }
   };
 
-  const themeAccent =
-    settings.ui.theme === 'StadiumGold'
-      ? 'text-amber-400'
-      : settings.ui.theme === 'SlateCarbon'
-      ? 'text-sky-400'
-      : 'text-emerald-400';
+  const nextLevelXp = xpNeededForLevel(economy.level);
+  const levelProgressPct = Math.min(100, Math.round((economy.xp / nextLevelXp) * 100));
 
   if (showSplash) {
     return (
@@ -250,6 +268,7 @@ export default function App() {
           awayTeam={awayTeam}
           stadium={activeStadium}
           settings={settings}
+          ballStyle={economy.equippedBallStyle}
           onOpenSettings={() => setSettingsOpen(true)}
           onMatchFinished={handleMatchFinished}
           onExitMatch={() => setScreen('Menu')}
@@ -271,9 +290,9 @@ export default function App() {
       style={{ fontSize: `${settings.ui.uiScale * 100}%` }}
       className="min-h-screen bg-[#080b10] text-slate-100 flex flex-col"
     >
-      {/* 3-Zone Broadcast Top Navigation Bar */}
-      <header className="sticky top-0 z-30 bg-[#080b10]/95 border-b border-white/10 px-6 py-3.5">
-        <div className="max-w-7xl mx-auto flex items-center justify-between gap-6">
+      {/* Top Navigation Bar: Store, Transfer Market, Coins, Level */}
+      <header className="sticky top-0 z-30 bg-[#080b10]/95 border-b border-white/10 px-4 sm:px-6 py-3">
+        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <button
             onClick={() => setScreen('Menu')}
             className="flex items-center gap-3 text-start shrink-0"
@@ -284,7 +303,7 @@ export default function App() {
               className="w-10 h-10 object-contain shrink-0"
             />
             <div>
-              <span className="block font-display text-xl sm:text-2xl font-extrabold tracking-tight text-white whitespace-nowrap leading-none">
+              <span className="block font-display text-lg sm:text-xl font-extrabold tracking-tight text-white whitespace-nowrap leading-none">
                 {copy.brand}
               </span>
               <span className="block text-[10px] font-semibold text-sky-400 mt-0.5">
@@ -293,47 +312,70 @@ export default function App() {
             </div>
           </button>
 
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-300">
+          {/* Store & Transfer Market */}
+          <nav className="flex items-center gap-2 sm:gap-3">
             <button
-              onClick={() => openMode('QuickMatch')}
-              className="hover:text-white transition-colors whitespace-nowrap shrink-0"
+              onClick={() => setScreen('Store')}
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold transition-colors whitespace-nowrap ${
+                screen === 'Store'
+                  ? 'bg-amber-400 text-slate-950 border-amber-300'
+                  : 'bg-slate-900/90 border-amber-400/30 text-amber-300 hover:border-amber-400 hover:text-white'
+              }`}
             >
-              {copy.navQuickMatch}
+              <ShoppingBag className="w-3.5 h-3.5" />
+              <span>{copy.navStore}</span>
             </button>
             <button
-              onClick={() => setScreen('Competitions')}
-              className="hover:text-white transition-colors whitespace-nowrap shrink-0"
+              onClick={() => setScreen('Transfers')}
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold transition-colors whitespace-nowrap ${
+                screen === 'Transfers'
+                  ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                  : 'bg-slate-900/90 border-emerald-500/30 text-emerald-300 hover:border-emerald-400 hover:text-white'
+              }`}
             >
-              {copy.navCompetitions}
-            </button>
-            <button
-              onClick={() => setScreen('KitStudio')}
-              className="hover:text-white transition-colors whitespace-nowrap shrink-0"
-            >
-              {copy.navCustomize}
-            </button>
-            <button
-              onClick={() => setScreen('Multiplayer')}
-              className="hover:text-white transition-colors whitespace-nowrap shrink-0"
-            >
-              {copy.navMultiplayer}
-            </button>
-            <button
-              onClick={() => setScreen('UnityHub')}
-              className="hover:text-white transition-colors whitespace-nowrap shrink-0"
-            >
-              {copy.navUnitySource}
+              <ArrowLeftRight className="w-3.5 h-3.5" />
+              <span>{copy.navTransfers}</span>
             </button>
           </nav>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          {/* Coins, Level & Quick Settings */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={() => setScreen('Store')}
+              title={copy.navCoins}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/12 border border-amber-400/35 text-xs font-bold text-amber-300 hover:border-amber-300 whitespace-nowrap"
+            >
+              <Coins className="w-3.5 h-3.5 text-amber-400" />
+              <span className="font-mono-tabular">{economy.coins.toLocaleString()}</span>
+              <span className="hidden sm:inline text-[11px] text-amber-200/80">{copy.navCoins}</span>
+            </button>
+
+            <button
+              onClick={() => setScreen('Store')}
+              title={`${economy.xp} / ${nextLevelXp} XP`}
+              className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-500/12 border border-emerald-400/35 text-xs font-bold text-emerald-300 hover:border-emerald-300 whitespace-nowrap"
+            >
+              <Award className="w-3.5 h-3.5 text-emerald-400" />
+              <div className="text-start leading-none">
+                <span className="block">
+                  {copy.navLevel} {economy.level}
+                </span>
+                <span className="block w-14 h-1 bg-slate-800 rounded-full mt-1 overflow-hidden">
+                  <span
+                    className="block h-full bg-emerald-400"
+                    style={{ width: `${levelProgressPct}%` }}
+                  />
+                </span>
+              </div>
+            </button>
+
             <button
               onClick={toggleLanguage}
               title="العربية / English"
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 border border-white/10 text-xs font-bold text-slate-200 hover:text-white hover:border-emerald-500/50 whitespace-nowrap"
+              className="flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-slate-900 border border-white/10 text-xs font-bold text-slate-200 hover:text-white hover:border-emerald-500/50 whitespace-nowrap"
             >
               <Globe className="w-3.5 h-3.5 text-emerald-400" />
-              <span>{lang === 'ar' ? 'English' : 'العربية'}</span>
+              <span className="hidden sm:inline">{lang === 'ar' ? 'English' : 'العربية'}</span>
             </button>
             <button
               onClick={() => setSettingsOpen(true)}
@@ -341,12 +383,6 @@ export default function App() {
               className="p-2 rounded-lg bg-slate-900 border border-white/10 text-slate-300 hover:text-white"
             >
               <Settings className="w-4 h-4" />
-            </button>
-            <button
-              onClick={() => openMode('QuickMatch')}
-              className="px-4 py-2 rounded-lg bg-emerald-500 text-slate-950 font-bold text-xs hover:bg-emerald-400 transition-colors whitespace-nowrap shrink-0"
-            >
-              {copy.playNow}
             </button>
           </div>
         </div>
@@ -392,7 +428,7 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* Studio & Tools Action Row */}
+                {/* Studio & Club Action Row (no developer/download buttons) */}
                 <div className="flex flex-wrap items-center gap-2.5 mt-4 pt-4 border-t border-white/10">
                   <button
                     onClick={() => setScreen('Stadiums')}
@@ -415,14 +451,13 @@ export default function App() {
                     <Shield className="w-3.5 h-3.5 text-emerald-400" />
                     <span>{copy.teamEditorBtn}</span>
                   </button>
-                  <button
-                    onClick={() => setScreen('UnityHub')}
-                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900/90 border border-sky-400/30 text-white text-xs font-semibold hover:border-sky-300"
-                  >
-                    <Code2 className="w-3.5 h-3.5 text-sky-400" />
-                    <span>{copy.unityApkBtn}</span>
-                  </button>
                 </div>
+
+                {lastRewardMsg && (
+                  <div className="mt-3 px-3.5 py-2 rounded-lg bg-amber-500/15 border border-amber-400/35 text-xs font-bold text-amber-300">
+                    {lastRewardMsg}
+                  </div>
+                )}
 
                 {results.length > 0 && (
                   <div className="mt-3 pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
@@ -564,7 +599,29 @@ export default function App() {
           />
         )}
 
-        {screen === 'UnityHub' && <UnityProjectHub lang={lang} onBack={() => setScreen('Menu')} />}
+        {screen === 'Store' && (
+          <StoreHub
+            economy={economy}
+            teams={teams}
+            selectedClubId={matchConfig.homeTeamId}
+            lang={lang}
+            onUpdateEconomy={handleSaveEconomy}
+            onUpdateTeams={handleSaveTeams}
+            onBack={() => setScreen('Menu')}
+          />
+        )}
+
+        {screen === 'Transfers' && (
+          <TransferMarketHub
+            economy={economy}
+            teams={teams}
+            selectedClubId={matchConfig.homeTeamId}
+            lang={lang}
+            onUpdateEconomy={handleSaveEconomy}
+            onUpdateTeams={handleSaveTeams}
+            onBack={() => setScreen('Menu')}
+          />
+        )}
       </main>
 
       {/* Quiet Footer */}

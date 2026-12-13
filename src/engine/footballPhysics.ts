@@ -20,16 +20,25 @@ export interface BallVisual {
   dispose: () => void;
 }
 
-function createFootballTexture(): THREE.CanvasTexture {
+export type BallStyle = 'classic' | 'gold' | 'emerald' | 'crimson';
+
+function createFootballTexture(ballStyle: BallStyle = 'classic'): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 512;
   c.height = 256;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#f8fafc';
+  ctx.fillStyle = ballStyle === 'gold' ? '#fef3c7' : '#f8fafc';
   ctx.fillRect(0, 0, 512, 256);
 
   // Classic stitched pentagon pattern + modern panel accents
-  ctx.fillStyle = '#0f172a';
+  ctx.fillStyle =
+    ballStyle === 'gold'
+      ? '#b45309'
+      : ballStyle === 'emerald'
+      ? '#065f46'
+      : ballStyle === 'crimson'
+      ? '#991b1b'
+      : '#0f172a';
   const centers = [
     [64, 64], [192, 64], [320, 64], [448, 64],
     [128, 128], [256, 128], [384, 128],
@@ -48,7 +57,12 @@ function createFootballTexture(): THREE.CanvasTexture {
     ctx.fill();
   });
 
-  ctx.strokeStyle = 'rgba(16, 185, 129, 0.55)';
+  ctx.strokeStyle =
+    ballStyle === 'gold'
+      ? 'rgba(245, 158, 11, 0.85)'
+      : ballStyle === 'emerald'
+      ? 'rgba(16, 185, 129, 0.8)'
+      : 'rgba(16, 185, 129, 0.55)';
   ctx.lineWidth = 3;
   for (let x = 0; x < 512; x += 64) {
     ctx.beginPath();
@@ -62,14 +76,18 @@ function createFootballTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-export function createBallVisual(scene: THREE.Scene, castShadow: boolean): BallVisual {
+export function createBallVisual(
+  scene: THREE.Scene,
+  castShadow: boolean,
+  ballStyle: BallStyle = 'classic'
+): BallVisual {
   const group = new THREE.Group();
-  const tex = createFootballTexture();
+  const tex = createFootballTexture(ballStyle);
   const geo = new THREE.SphereGeometry(BALL_RADIUS, 24, 18);
   const mat = new THREE.MeshStandardMaterial({
     map: tex,
-    roughness: 0.35,
-    metalness: 0.06,
+    roughness: ballStyle === 'gold' ? 0.24 : 0.35,
+    metalness: ballStyle === 'gold' ? 0.28 : 0.06,
   });
   const sphere = new THREE.Mesh(geo, mat);
   sphere.castShadow = castShadow;

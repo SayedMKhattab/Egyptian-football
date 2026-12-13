@@ -13,8 +13,41 @@ const STORAGE_KEYS = {
   CAREER: 'wf3d_career_v1',
   CHALLENGES: 'wf3d_challenges_v1',
   RESULTS: 'wf3d_results_v1',
+  ECONOMY: 'wf3d_economy_v1',
   BACKUP: 'wf3d_backup_v1',
 };
+
+export interface UserEconomy {
+  coins: number;
+  xp: number;
+  level: number;
+  unlockedItemIds: string[];
+  equippedBallStyle: 'classic' | 'gold' | 'emerald' | 'crimson';
+  equippedBootStyle: 'pro' | 'gold' | 'neon';
+  xpBoostActive: boolean;
+  matchesPlayed: number;
+  matchesWon: number;
+  goalsScored: number;
+}
+
+export function getDefaultEconomy(): UserEconomy {
+  return {
+    coins: 5000,
+    xp: 0,
+    level: 1,
+    unlockedItemIds: [],
+    equippedBallStyle: 'classic',
+    equippedBootStyle: 'pro',
+    xpBoostActive: false,
+    matchesPlayed: 0,
+    matchesWon: 0,
+    goalsScored: 0,
+  };
+}
+
+export function xpNeededForLevel(level: number): number {
+  return Math.max(150, level * 200);
+}
 
 export interface SavedMatchResult {
   id: string;
@@ -225,6 +258,60 @@ export const persistence = {
     const updated = [result, ...existing].slice(0, 40);
     safeWrite(STORAGE_KEYS.RESULTS, updated);
     return updated;
+  },
+
+  loadEconomy(): UserEconomy {
+    const def = getDefaultEconomy();
+    const saved = safeRead<Partial<UserEconomy>>(STORAGE_KEYS.ECONOMY, {});
+    return {
+      ...def,
+      ...saved,
+      unlockedItemIds: Array.isArray(saved.unlockedItemIds) ? saved.unlockedItemIds : def.unlockedItemIds,
+    };
+  },
+
+  saveEconomy(economy: UserEconomy) {
+    safeWrite(STORAGE_KEYS.ECONOMY, economy);
+  },
+
+  awardMatchRewards(homeGoals: number, awayGoals: number): {
+    economy: UserEconomy;
+    coinsEarned: number;
+    xpEarned: number;
+    leveledUp: boolean;
+  } {
+    const curr = persistence.loadEconomy();
+    const won = homeGoals > awayGoals;
+    const draw = homeGoals === awayGoals;
+    const baseCoins = won ? 450 : draw ? 220 : 120;
+    const coinsEarned = baseCoins + homeGoals * 40;
+    const rawXp = (won ? 120 : draw ? 75 : 45) + homeGoals * 15;
+    const xpEarned = curr.xpBoostActive ? rawXp * 2 : rawXp;
+
+    let xp = curr.xp + xpEarned;
+    let level = curr.level;
+    let coins = curr.coins + coinsEarned;
+    let leveledUp = false;
+
+    while (xp >= xpNeededForLevel(level)) {
+      xp -= xpNeededForLevel(level);
+      level += 1;
+      coins += 300;
+      leveledUp = true;
+    }
+
+    const updated: UserEconomy = {
+      ...curr,
+      coins,
+      xp,
+      level,
+      xpBoostActive: false,
+      matchesPlayed: curr.matchesPlayed + 1,
+      matchesWon: curr.matchesWon + (won ? 1 : 0),
+      goalsScored: curr.goalsScored + homeGoals,
+    };
+    persistence.saveEconomy(updated);
+    return { economy: updated, coinsEarned, xpEarned, leveledUp };
   },
 
   exportFullBackupJson(): string {

@@ -39,6 +39,7 @@ import {
   stepBallPhysics,
   syncBallVisual,
   type BallState,
+  type BallStyle,
 } from './footballPhysics';
 import { getDifficultyProfile, updateGoalkeeperAI, type SimPlayer } from './goalkeeperAI';
 import {
@@ -54,6 +55,7 @@ interface MatchCanvas3DProps {
   awayTeam: TeamData;
   stadium: StadiumData;
   settings: GameSettings;
+  ballStyle?: BallStyle;
   onOpenSettings: () => void;
   onMatchFinished: (stats: MatchStats, events: MatchEvent[]) => void;
   onExitMatch: () => void;
@@ -110,6 +112,7 @@ export const MatchCanvas3D: React.FC<MatchCanvas3DProps> = ({
   awayTeam,
   stadium,
   settings,
+  ballStyle = 'classic',
   onOpenSettings,
   onMatchFinished,
   onExitMatch,
@@ -336,7 +339,7 @@ export const MatchCanvas3D: React.FC<MatchCanvas3DProps> = ({
       lastTouchPlayerIndex: -1,
       inNet: false,
     };
-    const ballVisual = createBallVisual(scene, renderer.shadowMap.enabled);
+    const ballVisual = createBallVisual(scene, renderer.shadowMap.enabled, ballStyle);
 
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
