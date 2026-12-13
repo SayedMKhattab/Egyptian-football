@@ -14100,7 +14100,7 @@ var TRANSLATIONS = {
 			corners: "Corners",
 			foulsCards: "Fouls / Yellow Cards",
 			strikePenalty: "Strike Penalty",
-			hints: "Move: WASD · Pass: E · Through: Q · Shoot: Space · Switch: C or Click Player · Signals: 1–5"
+			hints: "Move: WASD · E: Pass/Switch · Q: Through/2-Press · Space: Shoot · R: Tackle · Signals: 1–5"
 		}
 	},
 	ar: {
@@ -14222,7 +14222,7 @@ var TRANSLATIONS = {
 			corners: "الركنيات",
 			foulsCards: "الأخطاء / البطاقات الصفراء",
 			strikePenalty: "سدد ركلة الجزاء",
-			hints: "تحرك: WASD · تمريرة: E · بينية: Q · تسديد: Space · تبديل: C أو اضغط على اللاعب · إشارات: 1–5"
+			hints: "تحرك: WASD · E: تمرير/تبديل · Q: بينية/ضغط×2 · Space: تسديد · R: قطع · إشارات: 1–5"
 		}
 	}
 };
@@ -49162,31 +49162,42 @@ function resetPlayersForKickoff(players, kickoffTeam, teamHome, teamAway) {
 var _tmpDir = new Vector3();
 var _targetPos = new Vector3();
 function updateOutfieldAndTeams(players, ball, controlledHomeIdx, controlledAwayIdx, humanIntent, awayHumanIntent, homeTeam, awayTeam, difficulty, config, passAssist, dt, humanAutoPilot = false) {
+	let closestHomeIdx = -1;
+	let closestHomeDist = 999;
+	let secondHomeIdx = -1;
+	let secondHomeDist = 999;
+	let closestAwayIdx = -1;
+	let closestAwayDist = 999;
+	players.forEach((p) => {
+		if (p.index === 0 || p.redCard) return;
+		const d = p.pos.distanceTo(ball.pos);
+		if (p.team === "home") {
+			if (d < closestHomeDist) {
+				closestHomeDist = d;
+				closestHomeIdx = p.index;
+			}
+			if (p.index !== controlledHomeIdx && d < secondHomeDist) {
+				secondHomeDist = d;
+				secondHomeIdx = p.index;
+			}
+		} else if (p.team === "away" && d < closestAwayDist) {
+			closestAwayDist = d;
+			closestAwayIdx = p.index;
+		}
+	});
+	const homeHasBall = ball.lastTouchTeam === "home" && closestHomeDist <= closestAwayDist + 1.45 || closestHomeDist < 1.35 && closestAwayDist > 1.45;
+	const awayHasBall = !homeHasBall && ball.lastTouchTeam === "away" && closestAwayDist < closestHomeDist + 1.5;
+	const doublePressActive = Boolean(humanIntent.doublePress && !homeHasBall && secondHomeIdx !== -1);
 	const actions = {
 		kickedBy: null,
 		kickPower: 0,
 		isShot: false,
 		isPass: false,
 		foulCommittedBy: null,
-		foulVictim: null
+		foulVictim: null,
+		homeHasPossession: homeHasBall,
+		doublePressPlayerIdx: doublePressActive ? secondHomeIdx : null
 	};
-	let closestHomeIdx = -1;
-	let closestHomeDist = 999;
-	let closestAwayIdx = -1;
-	let closestAwayDist = 999;
-	players.forEach((p) => {
-		if (p.index === 0 || p.redCard) return;
-		const d = p.pos.distanceTo(ball.pos);
-		if (p.team === "home" && d < closestHomeDist) {
-			closestHomeDist = d;
-			closestHomeIdx = p.index;
-		} else if (p.team === "away" && d < closestAwayDist) {
-			closestAwayDist = d;
-			closestAwayIdx = p.index;
-		}
-	});
-	const homeHasBall = ball.lastTouchTeam === "home" && closestHomeDist < closestAwayDist + 1.5;
-	const awayHasBall = ball.lastTouchTeam === "away" && closestAwayDist < closestHomeDist + 1.5;
 	players.forEach((p) => {
 		if (p.index === 0 || p.redCard) return;
 		p.kickTimer = Math.max(0, p.kickTimer - dt);
@@ -49206,6 +49217,14 @@ function updateOutfieldAndTeams(players, ball, controlledHomeIdx, controlledAway
 		const baseMaxSpeed = 6.9 * paceFactor;
 		const sprintMaxSpeed = 9.45 * paceFactor;
 		const distToBall = Math.hypot(ball.pos.x - p.pos.x, ball.pos.z - p.pos.z);
+		let nearestOppDist = 99;
+		players.forEach((o) => {
+			if (o.team === p.team || o.redCard) return;
+			const od = Math.hypot(o.pos.x - p.pos.x, o.pos.z - p.pos.z);
+			if (od < nearestOppDist) nearestOppDist = od;
+		});
+		const isCurrentCarrier = ball.lastTouchTeam === p.team && ball.lastTouchPlayerIndex === p.index && distToBall < 1.55;
+		const teammateHasControl = ball.lastTouchTeam === p.team && ball.lastTouchPlayerIndex !== p.index && ball.lastTouchPlayerIndex > 0 && players.some((m) => m.team === p.team && m.index === ball.lastTouchPlayerIndex && !m.redCard && Math.hypot(m.pos.x - ball.pos.x, m.pos.z - ball.pos.z) < 1.35);
 		if (p.tackleTimer > 0) {
 			p.vel.multiplyScalar(Math.max(0, 1 - 2.6 * dt));
 			p.pos.addScaledVector(p.vel, dt);
@@ -49230,27 +49249,38 @@ function updateOutfieldAndTeams(players, ball, controlledHomeIdx, controlledAway
 			if (sprinting && mag > .1) p.stamina = Math.max(0, p.stamina - 14 * dt);
 			else p.stamina = Math.min(100, p.stamina + 7 * dt);
 			const topSpeed = sprinting ? sprintMaxSpeed : baseMaxSpeed;
-			if (mag > .08) {
+			if (mag > .06) {
 				const nx = intent.moveX / mag;
 				const nz = intent.moveZ / mag;
 				const targetVx = nx * topSpeed * Math.min(1, mag);
 				const targetVz = nz * topSpeed * Math.min(1, mag);
-				p.vel.x = MathUtils.lerp(p.vel.x, targetVx, Math.min(1, 10 * dt));
-				p.vel.z = MathUtils.lerp(p.vel.z, targetVz, Math.min(1, 10 * dt));
+				p.vel.x = MathUtils.lerp(p.vel.x, targetVx, Math.min(1, 16 * dt));
+				p.vel.z = MathUtils.lerp(p.vel.z, targetVz, Math.min(1, 16 * dt));
 				let diff = Math.atan2(nx, nz) - p.rotY;
 				while (diff > Math.PI) diff -= Math.PI * 2;
 				while (diff < -Math.PI) diff += Math.PI * 2;
-				p.rotY += diff * Math.min(1, 12 * dt);
-			} else p.vel.multiplyScalar(Math.max(0, 1 - 11 * dt));
+				p.rotY += diff * Math.min(1, 19 * dt);
+			} else p.vel.multiplyScalar(Math.max(0, 1 - 14 * dt));
 			p.pos.addScaledVector(p.vel, dt);
-			if (distToBall < 1.05 && ball.pos.y < 1.1 && p.kickTimer <= 0) {
-				const leadDist = .72;
+			const spdNow = Math.hypot(p.vel.x, p.vel.z);
+			if (distToBall < (isCurrentCarrier ? 1.48 : 1.24) && ball.pos.y < 1.35 && p.kickTimer <= 0) {
+				const runningAlone = isCurrentCarrier && spdNow > 5.8 && nearestOppDist > 2.6;
+				let leadDist = .44;
+				if (runningAlone) {
+					const sprintFactor = Math.min(1, (spdNow - 5.5) / 4);
+					const stridePulse = Math.abs(Math.sin(p.phase * .55)) * .16;
+					leadDist = MathUtils.lerp(.68, 1.15, sprintFactor) + stridePulse;
+				} else if (spdNow > 1.6) leadDist = .46 + Math.min(.2, spdNow * .032);
 				const targetBx = p.pos.x + Math.sin(p.rotY) * leadDist;
 				const targetBz = p.pos.z + Math.cos(p.rotY) * leadDist;
-				ball.pos.x = MathUtils.lerp(ball.pos.x, targetBx, Math.min(1, 14 * dt));
-				ball.pos.z = MathUtils.lerp(ball.pos.z, targetBz, Math.min(1, 14 * dt));
-				ball.vel.x = p.vel.x * 1.06;
-				ball.vel.z = p.vel.z * 1.06;
+				const tetherRate = runningAlone ? 12.5 : 18.5;
+				ball.pos.x = MathUtils.lerp(ball.pos.x, targetBx, Math.min(1, tetherRate * dt));
+				ball.pos.z = MathUtils.lerp(ball.pos.z, targetBz, Math.min(1, tetherRate * dt));
+				ball.pos.y = MathUtils.lerp(ball.pos.y, BALL_RADIUS, Math.min(1, 18 * dt));
+				ball.vel.x = p.vel.x * .96;
+				ball.vel.y = 0;
+				ball.vel.z = p.vel.z * .96;
+				ball.spin.multiplyScalar(.8);
 				ball.lastTouchTeam = p.team;
 				ball.lastTouchPlayerIndex = p.index;
 			}
@@ -49265,7 +49295,7 @@ function updateOutfieldAndTeams(players, ball, controlledHomeIdx, controlledAway
 				p.pose = "tackle";
 				return;
 			}
-			if (distToBall < 1.75 && ball.pos.y < 1.5 && p.kickTimer <= 0) {
+			if (distToBall < 1.85 && ball.pos.y < 1.5 && p.kickTimer <= 0) {
 				if (intent.shoot) {
 					const goalZ = isHome ? HALF_L : -HALF_L;
 					const aimOffset = intent.moveX * 3.1;
@@ -49322,6 +49352,7 @@ function updateOutfieldAndTeams(players, ball, controlledHomeIdx, controlledAway
 		} else {
 			const hasBallTeam = isHome ? homeHasBall : awayHasBall;
 			const isChaser = isHome ? p.index === closestHomeIdx : p.index === closestAwayIdx;
+			const oppGoalZ = isHome ? HALF_L : -HALF_L;
 			let tactShiftZ = 0;
 			let tactSpreadX = 1;
 			if (teamData.tactics === "HighPress") tactShiftZ = 9 * attackDir;
@@ -49339,64 +49370,80 @@ function updateOutfieldAndTeams(players, ball, controlledHomeIdx, controlledAway
 			const anchorX = MathUtils.clamp(slot.x * (28.9 * tactSpreadX) * attackDir + ballShiftX, -32, 32);
 			const anchorZ = MathUtils.clamp(slot.z * (HALF_L * .78) * attackDir + ballShiftZ + tactShiftZ, -HALF_L + 4, HALF_L - 4);
 			p.aiAnchor.set(anchorX, 0, anchorZ);
-			const pressChance = isHome ? .85 : difficulty.pressIntensity;
-			if (isChaser && (!hasBallTeam || distToBall < 14) && Math.random() < pressChance + .25) _targetPos.copy(ball.pos);
-			else _targetPos.copy(p.aiAnchor);
+			const pressChance = isHome ? .88 : difficulty.pressIntensity;
+			const isDoublePresser = doublePressActive && isHome && p.index === secondHomeIdx;
+			if (isCurrentCarrier) {
+				const goalDriveX = MathUtils.clamp(p.pos.x * .65, -14, 14);
+				_targetPos.set(goalDriveX, 0, oppGoalZ);
+			} else if (isDoublePresser) _targetPos.copy(ball.pos);
+			else if (isChaser && !teammateHasControl && (!hasBallTeam || distToBall < 14) && Math.random() < pressChance + .25) _targetPos.copy(ball.pos);
+			else {
+				_targetPos.copy(p.aiAnchor);
+				if (hasBallTeam && distToBall < 4.2) {
+					const pushAwayX = p.pos.x >= ball.pos.x ? 1 : -1;
+					_targetPos.x = MathUtils.clamp(_targetPos.x + pushAwayX * 3.5, -32, 32);
+				}
+			}
 			const dx = _targetPos.x - p.pos.x;
 			const dz = _targetPos.z - p.pos.z;
 			const dist = Math.hypot(dx, dz);
 			if (dist > .6) {
 				const nx = dx / dist;
 				const nz = dz / dist;
-				const aiSpeed = isChaser ? baseMaxSpeed * 1.08 : baseMaxSpeed * .86;
-				p.vel.x = MathUtils.lerp(p.vel.x, nx * aiSpeed, Math.min(1, 7 * dt));
-				p.vel.z = MathUtils.lerp(p.vel.z, nz * aiSpeed, Math.min(1, 7 * dt));
+				const aiSpeed = isCurrentCarrier ? nearestOppDist > 3 ? sprintMaxSpeed * .92 : baseMaxSpeed * .96 : isDoublePresser ? sprintMaxSpeed * .95 : isChaser ? baseMaxSpeed * 1.08 : baseMaxSpeed * .86;
+				p.vel.x = MathUtils.lerp(p.vel.x, nx * aiSpeed, Math.min(1, 8.5 * dt));
+				p.vel.z = MathUtils.lerp(p.vel.z, nz * aiSpeed, Math.min(1, 8.5 * dt));
 				p.rotY = Math.atan2(nx, nz);
 			} else {
 				p.vel.multiplyScalar(Math.max(0, 1 - 8 * dt));
 				p.rotY = Math.atan2(ball.pos.x - p.pos.x, ball.pos.z - p.pos.z);
 			}
 			p.pos.addScaledVector(p.vel, dt);
-			if (distToBall < 1.25 && ball.pos.y < 1.3 && p.kickTimer <= 0 && p.reactionCooldown <= 0) {
-				const oppGoalZ = isHome ? HALF_L : -HALF_L;
-				if (Math.hypot(ball.pos.x, oppGoalZ - ball.pos.z) < 26 && Math.random() < .35 + (isHome ? .2 : difficulty.decisionRate * .45)) {
-					const err = isHome ? .08 : difficulty.shotErrorRad;
-					const aimX = (Math.random() - .5) * 5.8 + (Math.random() - .5) * err * 16;
-					_tmpDir.set(aimX - ball.pos.x, 0, oppGoalZ - ball.pos.z).normalize();
-					const pwr = 22 + Math.random() * 8;
-					ball.vel.set(_tmpDir.x * pwr, 2.5 + Math.random() * 2.8, _tmpDir.z * pwr);
-					ball.spin.set(0, (Math.random() - .5) * 7, 0);
-					ball.lastTouchTeam = p.team;
-					ball.lastTouchPlayerIndex = p.index;
-					p.kickTimer = .35;
-					p.reactionCooldown = difficulty.reactionDelay + .15;
-					actions.kickedBy = p;
-					actions.kickPower = .8;
-					actions.isShot = true;
-				} else {
-					const mates = players.filter((m) => m.team === p.team && m.index !== p.index && !m.redCard && (m.pos.z - p.pos.z) * attackDir > 2.5);
-					if (mates.length > 0 && Math.random() < .48) {
-						const mate = mates[Math.floor(Math.random() * mates.length)];
-						const err = isHome ? .06 : difficulty.passErrorRad;
-						_tmpDir.set(mate.pos.x - ball.pos.x + (Math.random() - .5) * err * 12, 0, mate.pos.z - ball.pos.z + (Math.random() - .5) * err * 12);
-						const d = _tmpDir.length() || 1;
-						_tmpDir.normalize();
-						const spd = MathUtils.clamp(d * .85, 11, 22);
-						ball.vel.set(_tmpDir.x * spd, .8, _tmpDir.z * spd);
-						ball.lastTouchTeam = p.team;
-						ball.lastTouchPlayerIndex = p.index;
+			if (!teammateHasControl && distToBall < 1.32 && ball.pos.y < 1.35 && p.kickTimer <= 0) {
+				const distToGoal = Math.hypot(ball.pos.x, oppGoalZ - ball.pos.z);
+				const aiSpd = Math.hypot(p.vel.x, p.vel.z);
+				const runningAlone = isCurrentCarrier && aiSpd > 5.6 && nearestOppDist > 2.8;
+				const leadDist = runningAlone ? MathUtils.lerp(.68, 1.1, Math.min(1, (aiSpd - 5.4) / 3.8)) + Math.abs(Math.sin(p.phase * .5)) * .14 : .46;
+				const targetBx = p.pos.x + Math.sin(p.rotY) * leadDist;
+				const targetBz = p.pos.z + Math.cos(p.rotY) * leadDist;
+				ball.pos.x = MathUtils.lerp(ball.pos.x, targetBx, Math.min(1, (runningAlone ? 12 : 17) * dt));
+				ball.pos.z = MathUtils.lerp(ball.pos.z, targetBz, Math.min(1, (runningAlone ? 12 : 17) * dt));
+				ball.pos.y = MathUtils.lerp(ball.pos.y, BALL_RADIUS, Math.min(1, 18 * dt));
+				ball.vel.x = p.vel.x * .96;
+				ball.vel.y = 0;
+				ball.vel.z = p.vel.z * .96;
+				ball.lastTouchTeam = p.team;
+				ball.lastTouchPlayerIndex = p.index;
+				if (p.reactionCooldown <= 0) {
+					if (distToGoal < 24 && Math.random() < .42 + (isHome ? .22 : difficulty.decisionRate * .42)) {
+						const err = isHome ? .08 : difficulty.shotErrorRad;
+						const aimX = (Math.random() - .5) * 5.6 + (Math.random() - .5) * err * 15;
+						_tmpDir.set(aimX - ball.pos.x, 0, oppGoalZ - ball.pos.z).normalize();
+						const pwr = 22 + Math.random() * 8;
+						ball.vel.set(_tmpDir.x * pwr, 2.5 + Math.random() * 2.8, _tmpDir.z * pwr);
+						ball.spin.set(0, (Math.random() - .5) * 7, 0);
 						p.kickTimer = .35;
-						p.reactionCooldown = difficulty.reactionDelay + .12;
+						p.reactionCooldown = difficulty.reactionDelay + .35;
 						actions.kickedBy = p;
-						actions.kickPower = .55;
-						actions.isPass = true;
+						actions.kickPower = .8;
+						actions.isShot = true;
 					} else {
-						_tmpDir.set(0 - p.pos.x, 0, oppGoalZ - p.pos.z).normalize();
-						p.rotY = Math.atan2(_tmpDir.x, _tmpDir.z);
-						ball.vel.set(_tmpDir.x * 8.2, .15, _tmpDir.z * 8.2);
-						ball.lastTouchTeam = p.team;
-						ball.lastTouchPlayerIndex = p.index;
-						p.reactionCooldown = .12;
+						const passTriggerChance = nearestOppDist < 3.4 ? .62 : .18;
+						const mates = players.filter((m) => m.team === p.team && m.index !== p.index && !m.redCard && (m.pos.z - p.pos.z) * attackDir > 3);
+						if (mates.length > 0 && Math.random() < passTriggerChance) {
+							const mate = mates[Math.floor(Math.random() * mates.length)];
+							const err = isHome ? .06 : difficulty.passErrorRad;
+							_tmpDir.set(mate.pos.x - ball.pos.x + (Math.random() - .5) * err * 12, 0, mate.pos.z - ball.pos.z + (Math.random() - .5) * err * 12);
+							const d = _tmpDir.length() || 1;
+							_tmpDir.normalize();
+							const spd = MathUtils.clamp(d * .85, 11, 22);
+							ball.vel.set(_tmpDir.x * spd, .75, _tmpDir.z * spd);
+							p.kickTimer = .35;
+							p.reactionCooldown = difficulty.reactionDelay + .35;
+							actions.kickedBy = p;
+							actions.kickPower = .55;
+							actions.isPass = true;
+						} else p.reactionCooldown = .42;
 					}
 				}
 			}
@@ -49405,8 +49452,40 @@ function updateOutfieldAndTeams(players, ball, controlledHomeIdx, controlledAway
 		p.pos.z = MathUtils.clamp(p.pos.z, -HALF_L - 2.5, HALF_L + 2.5);
 		const spd = Math.hypot(p.vel.x, p.vel.z);
 		p.phase += dt * (2.2 + spd * 1.45);
-		p.pose = distToBall < 1.3 && spd > 1.2 ? "dribble" : spd > .35 ? "run" : "idle";
+		p.pose = distToBall < 1.45 && spd > 1 ? "dribble" : spd > .35 ? "run" : "idle";
 	});
+	for (let i = 0; i < players.length; i++) {
+		const a = players[i];
+		if (a.redCard) continue;
+		for (let j = i + 1; j < players.length; j++) {
+			const b = players[j];
+			if (b.redCard) continue;
+			const dx = b.pos.x - a.pos.x;
+			const dz = b.pos.z - a.pos.z;
+			const distSq = dx * dx + dz * dz;
+			const minSep = a.team === b.team ? 1.28 : 1.04;
+			if (distSq < minSep * minSep) {
+				const dist = Math.sqrt(distSq);
+				const nx = dist > .001 ? dx / dist : i % 2 === 0 ? 1 : -1;
+				const nz = dist > .001 ? dz / dist : 0;
+				const push = (minSep - dist) * .52;
+				a.pos.x = MathUtils.clamp(a.pos.x - nx * push, -36.5, 36.5);
+				a.pos.z = MathUtils.clamp(a.pos.z - nz * push, -HALF_L - 2.5, HALF_L + 2.5);
+				b.pos.x = MathUtils.clamp(b.pos.x + nx * push, -36.5, 36.5);
+				b.pos.z = MathUtils.clamp(b.pos.z + nz * push, -HALF_L - 2.5, HALF_L + 2.5);
+				const rvx = b.vel.x - a.vel.x;
+				const rvz = b.vel.z - a.vel.z;
+				const relAlongNormal = rvx * nx + rvz * nz;
+				if (relAlongNormal < 0) {
+					const impulse = relAlongNormal * .45;
+					a.vel.x += nx * impulse;
+					a.vel.z += nz * impulse;
+					b.vel.x -= nx * impulse;
+					b.vel.z -= nz * impulse;
+				}
+			}
+		}
+	}
 	return actions;
 }
 // node_modules/react/cjs/react-jsx-runtime.production.js
@@ -49483,6 +49562,7 @@ function createEmptyStats() {
 }
 var MatchCanvas3D = ({ config, homeTeam, awayTeam, stadium, settings, onOpenSettings, onMatchFinished, onExitMatch }) => {
 	const mountRef = (0, import_react.useRef)(null);
+	const radarCanvasRef = (0, import_react.useRef)(null);
 	const settingsRef = (0, import_react.useRef)(settings);
 	settingsRef.current = settings;
 	const [paused, setPaused] = (0, import_react.useState)(false);
@@ -49521,8 +49601,11 @@ var MatchCanvas3D = ({ config, homeTeam, awayTeam, stadium, settings, onOpenSett
 		skill: false,
 		tackle: false,
 		switchPlayer: false,
+		doublePress: false,
 		shotCharge: 0
 	});
+	const [homeHasPossession, setHomeHasPossession] = (0, import_react.useState)(true);
+	const homeHasPossessionRef = (0, import_react.useRef)(true);
 	const joystickOriginRef = (0, import_react.useRef)(null);
 	const [joystickKnob, setJoystickKnob] = (0, import_react.useState)({
 		x: 0,
@@ -49846,7 +49929,11 @@ var MatchCanvas3D = ({ config, homeTeam, awayTeam, stadium, settings, onOpenSett
 		window.addEventListener("resize", onResize);
 		const _camTargetPos = new Vector3();
 		const _camLookTarget = new Vector3();
+		const _camFwdXZ = new Vector3();
+		const _camRightXZ = new Vector3();
+		const _worldUp = new Vector3(0, 1, 0);
 		const _dummyObj = new Object3D();
+		let doublePressPlayerIdx = null;
 		let lastTime = performance.now();
 		let uiSyncAccum = 0;
 		let frameId = 0;
@@ -49903,20 +49990,35 @@ var MatchCanvas3D = ({ config, homeTeam, awayTeam, stadium, settings, onOpenSett
 					shotChargeVal = Math.min(1, shotChargeVal + dt * 1.45);
 					setShotPowerUi(Math.round(shotChargeVal * 100));
 				} else if (shotPowerUi > 0 && !shootTriggered) setShotPowerUi(0);
-				if (switchTriggered || touch.switchPlayer) {
+				if (switchTriggered || touch.switchPlayer || passTriggered && !homeHasPossessionRef.current) {
 					switchTriggered = false;
 					touch.switchPlayer = false;
+					if (!homeHasPossessionRef.current) passTriggered = false;
 					idleSeconds = 0;
 					isAutoPilot = false;
 					switchClosestPlayer("home");
 				}
-				let mx = touch.moveX;
-				let mz = touch.moveZ;
-				if (keys.has("KeyA") || !config.twoPlayerLocal && keys.has("ArrowLeft")) mx -= 1;
-				if (keys.has("KeyD") || !config.twoPlayerLocal && keys.has("ArrowRight")) mx += 1;
-				if (keys.has("KeyW") || !config.twoPlayerLocal && keys.has("ArrowUp")) mz += 1;
-				if (keys.has("KeyS") || !config.twoPlayerLocal && keys.has("ArrowDown")) mz -= 1;
-				if (Math.abs(mx) > .05 || Math.abs(mz) > .05 || passTriggered || throughTriggered || shootTriggered || shotCharging || skillTriggered || tackleTriggered || touch.pass || touch.through || touch.shoot || touch.skill || touch.tackle || touch.sprint) {
+				let screenX = touch.moveX;
+				let screenY = touch.moveZ;
+				if (keys.has("KeyA") || !config.twoPlayerLocal && keys.has("ArrowLeft")) screenX -= 1;
+				if (keys.has("KeyD") || !config.twoPlayerLocal && keys.has("ArrowRight")) screenX += 1;
+				if (keys.has("KeyW") || !config.twoPlayerLocal && keys.has("ArrowUp")) screenY += 1;
+				if (keys.has("KeyS") || !config.twoPlayerLocal && keys.has("ArrowDown")) screenY -= 1;
+				const screenMag = Math.hypot(screenX, screenY);
+				if (screenMag > 1) {
+					screenX /= screenMag;
+					screenY /= screenMag;
+				}
+				camera.getWorldDirection(_camFwdXZ);
+				_camFwdXZ.y = 0;
+				if (_camFwdXZ.lengthSq() < 1e-4) _camFwdXZ.set(1, 0, 0);
+				_camFwdXZ.normalize();
+				_camRightXZ.crossVectors(_camFwdXZ, _worldUp).normalize();
+				const mx = _camRightXZ.x * screenX + _camFwdXZ.x * screenY;
+				const mz = _camRightXZ.z * screenX + _camFwdXZ.z * screenY;
+				const kbDoublePress = !homeHasPossessionRef.current && (keys.has("KeyQ") || keys.has("KeyL"));
+				const isDoublePressing = touch.doublePress || kbDoublePress;
+				if (Math.abs(screenX) > .05 || Math.abs(screenY) > .05 || passTriggered || throughTriggered || shootTriggered || shotCharging || skillTriggered || tackleTriggered || isDoublePressing || touch.pass || touch.through || touch.shoot || touch.skill || touch.tackle || touch.sprint) {
 					idleSeconds = 0;
 					isAutoPilot = false;
 				} else {
@@ -49932,6 +50034,7 @@ var MatchCanvas3D = ({ config, homeTeam, awayTeam, stadium, settings, onOpenSett
 					shoot: shootTriggered || touch.shoot,
 					skill: skillTriggered || touch.skill,
 					tackle: tackleTriggered || touch.tackle,
+					doublePress: isDoublePressing,
 					shotCharge: touch.shoot ? Math.max(.65, shotChargeVal) : shotChargeVal
 				};
 				passTriggered = false;
@@ -49990,6 +50093,11 @@ var MatchCanvas3D = ({ config, homeTeam, awayTeam, stadium, settings, onOpenSett
 					};
 					const diffProfile = getDifficultyProfile(config.difficulty);
 					const aiActions = updateOutfieldAndTeams(allPlayers, ball, controlledHomeIdx, controlledAwayIdx, humanIntent, awayIntent, liveHomeTeam, awayTeam, diffProfile, config, settingsRef.current.gameplay.passAssistance, dt, isAutoPilot);
+					doublePressPlayerIdx = aiActions.doublePressPlayerIdx;
+					if (aiActions.homeHasPossession !== homeHasPossessionRef.current) {
+						homeHasPossessionRef.current = aiActions.homeHasPossession;
+						setHomeHasPossession(aiActions.homeHasPossession);
+					}
 					if (aiActions.kickedBy) {
 						audioEngine.playKick(aiActions.kickPower);
 						if (aiActions.isShot) {
@@ -50220,6 +50328,115 @@ var MatchCanvas3D = ({ config, homeTeam, awayTeam, stadium, settings, onOpenSett
 					autoPilot: isAutoPilot
 				});
 			}
+			const radarCanvas = radarCanvasRef.current;
+			if (radarCanvas && !pausedRef.current && phaseRef.current !== "HalfTime" && phaseRef.current !== "FullTime" && phaseRef.current !== "PenaltyShootout") {
+				const ctx = radarCanvas.getContext("2d");
+				if (ctx) {
+					const W = radarCanvas.width;
+					const H = radarCanvas.height;
+					const padX = 16;
+					const padY = 12;
+					const pitchW = W - 32;
+					const pitchH = H - 24;
+					ctx.clearRect(0, 0, W, H);
+					const stripes = 8;
+					const sw = pitchW / stripes;
+					for (let i = 0; i < stripes; i++) {
+						ctx.fillStyle = i % 2 === 0 ? "rgba(10, 42, 26, 0.84)" : "rgba(14, 54, 34, 0.84)";
+						ctx.fillRect(padX + i * sw, padY, sw + .5, pitchH);
+					}
+					ctx.strokeStyle = "rgba(255, 255, 255, 0.55)";
+					ctx.lineWidth = 1.6;
+					ctx.strokeRect(padX, padY, pitchW, pitchH);
+					const midX = padX + pitchW / 2;
+					const midY = padY + pitchH / 2;
+					ctx.beginPath();
+					ctx.moveTo(midX, padY);
+					ctx.lineTo(midX, padY + pitchH);
+					ctx.stroke();
+					ctx.beginPath();
+					ctx.arc(midX, midY, 9.15 / 68 * pitchH, 0, Math.PI * 2);
+					ctx.stroke();
+					ctx.fillStyle = "rgba(255,255,255,0.7)";
+					ctx.beginPath();
+					ctx.arc(midX, midY, 2.5, 0, Math.PI * 2);
+					ctx.fill();
+					const penD = 16.5 / (HALF_L * 2) * pitchW;
+					const penH = 40.3 / 68 * pitchH;
+					const sixD = 5.5 / (HALF_L * 2) * pitchW;
+					const sixH = 18.3 / 68 * pitchH;
+					const goalH = 7.32 / 68 * pitchH;
+					ctx.strokeRect(padX, midY - penH / 2, penD, penH);
+					ctx.strokeRect(padX, midY - sixH / 2, sixD, sixH);
+					ctx.strokeRect(10, midY - goalH / 2, 6, goalH);
+					ctx.strokeRect(padX + pitchW - penD, midY - penH / 2, penD, penH);
+					ctx.strokeRect(padX + pitchW - sixD, midY - sixH / 2, sixD, sixH);
+					ctx.strokeRect(padX + pitchW, midY - goalH / 2, 6, goalH);
+					const toRadarX = (z) => padX + MathUtils.clamp((z + HALF_L) / (HALF_L * 2), -.02, 1.02) * pitchW;
+					const toRadarY = (x) => padY + MathUtils.clamp((34 - x) / 68, -.02, 1.02) * pitchH;
+					const homeColor = homeKit.primary;
+					const awayColor = awayKit.primary.toLowerCase() === homeKit.primary.toLowerCase() ? awayKit.secondary : awayKit.primary;
+					const drawPlayerDot = (p, isCtrl) => {
+						if (p.redCard) return;
+						const rx = toRadarX(p.pos.z);
+						const ry = toRadarY(p.pos.x);
+						const isGk = p.index === 0;
+						const fill = isGk ? p.team === "home" ? homeTeam.kits.gk.primary : awayTeam.kits.gk.primary : p.team === "home" ? homeColor : awayColor;
+						if (isCtrl) {
+							ctx.strokeStyle = "#fbbf24";
+							ctx.lineWidth = 2.6;
+							ctx.beginPath();
+							ctx.arc(rx, ry, 10.5, 0, Math.PI * 2);
+							ctx.stroke();
+							const dirX = Math.cos(p.rotY);
+							const dirY = -Math.sin(p.rotY);
+							ctx.fillStyle = "#fbbf24";
+							ctx.beginPath();
+							ctx.moveTo(rx + dirX * 14, ry + dirY * 14);
+							ctx.lineTo(rx + dirX * 8 - dirY * 4, ry + dirY * 8 + dirX * 4);
+							ctx.lineTo(rx + dirX * 8 + dirY * 4, ry + dirY * 8 - dirX * 4);
+							ctx.closePath();
+							ctx.fill();
+						} else if (p.team === "home" && doublePressPlayerIdx !== null && p.index === doublePressPlayerIdx) {
+							ctx.strokeStyle = "#38bdf8";
+							ctx.lineWidth = 2.4;
+							ctx.beginPath();
+							ctx.arc(rx, ry, 10, 0, Math.PI * 2);
+							ctx.stroke();
+						}
+						ctx.fillStyle = fill;
+						ctx.strokeStyle = p.team === "home" ? "#ffffff" : "#0f172a";
+						ctx.lineWidth = 2;
+						ctx.beginPath();
+						if (isGk) ctx.rect(rx - 5.5, ry - 5.5, 11, 11);
+						else ctx.arc(rx, ry, isCtrl ? 7 : 5.8, 0, Math.PI * 2);
+						ctx.fill();
+						ctx.stroke();
+					};
+					allPlayers.forEach((p) => {
+						if (!(p.team === "home" && p.index === controlledHomeIdx || p.team === "away" && p.index === controlledAwayIdx) && p.team === "away") drawPlayerDot(p, false);
+					});
+					allPlayers.forEach((p) => {
+						if (!(p.team === "home" && p.index === controlledHomeIdx || p.team === "away" && p.index === controlledAwayIdx) && p.team === "home") drawPlayerDot(p, false);
+					});
+					allPlayers.forEach((p) => {
+						if (p.team === "home" && p.index === controlledHomeIdx || p.team === "away" && p.index === controlledAwayIdx) drawPlayerDot(p, true);
+					});
+					const bx = toRadarX(ball.pos.z);
+					const by = toRadarY(ball.pos.x);
+					ctx.fillStyle = "rgba(251, 191, 36, 0.4)";
+					ctx.beginPath();
+					ctx.arc(bx, by, 7.5, 0, Math.PI * 2);
+					ctx.fill();
+					ctx.fillStyle = "#ffffff";
+					ctx.strokeStyle = "#020617";
+					ctx.lineWidth = 2;
+					ctx.beginPath();
+					ctx.arc(bx, by, 4.5, 0, Math.PI * 2);
+					ctx.fill();
+					ctx.stroke();
+				}
+			}
 			renderer.render(scene, camera);
 			if (isSoftwareGl) afterDraw(tick);
 			else frameId = requestAnimationFrame(tick);
@@ -50250,24 +50467,22 @@ var MatchCanvas3D = ({ config, homeTeam, awayTeam, stadium, settings, onOpenSett
 	const totalPoss = stats.homePossessionTicks + stats.awayPossessionTicks;
 	const homePossPct = Math.round(stats.homePossessionTicks / totalPoss * 100);
 	const awayPossPct = 100 - homePossPct;
-	const handleJoystickStart = (e) => {
-		const touch = e.changedTouches[0];
-		if (!touch) return;
+	const handleJoystickPointerDown = (e) => {
+		e.preventDefault();
+		e.currentTarget.setPointerCapture(e.pointerId);
 		const rect = e.currentTarget.getBoundingClientRect();
 		joystickOriginRef.current = {
-			id: touch.identifier,
+			id: e.pointerId,
 			cx: rect.left + rect.width / 2,
 			cy: rect.top + rect.height / 2
 		};
 	};
-	const handleJoystickMove = (e) => {
+	const handleJoystickPointerMove = (e) => {
 		const origin = joystickOriginRef.current;
-		if (!origin) return;
-		const touch = Array.from(e.changedTouches).find((t) => t.identifier === origin.id);
-		if (!touch) return;
-		const maxR = 42 * settings.controls.joystickSize;
-		const dx = touch.clientX - origin.cx;
-		const dy = touch.clientY - origin.cy;
+		if (!origin || e.pointerId !== origin.id) return;
+		const maxR = 44 * settings.controls.joystickSize;
+		const dx = e.clientX - origin.cx;
+		const dy = e.clientY - origin.cy;
 		const clamped = Math.min(Math.hypot(dx, dy), maxR);
 		const angle = Math.atan2(dy, dx);
 		const kx = Math.cos(angle) * clamped;
@@ -50279,7 +50494,8 @@ var MatchCanvas3D = ({ config, homeTeam, awayTeam, stadium, settings, onOpenSett
 		touchStateRef.current.moveX = kx / maxR * settings.controls.sensitivity;
 		touchStateRef.current.moveZ = -ky / maxR * settings.controls.sensitivity;
 	};
-	const handleJoystickEnd = () => {
+	const handleJoystickPointerEnd = (e) => {
+		if (joystickOriginRef.current && e.pointerId !== joystickOriginRef.current.id) return;
 		joystickOriginRef.current = null;
 		setJoystickKnob({
 			x: 0,
@@ -50475,7 +50691,7 @@ var MatchCanvas3D = ({ config, homeTeam, awayTeam, stadium, settings, onOpenSett
 				})]
 			}),
 			shotPowerUi > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-				className: "pointer-events-none absolute bottom-16 left-1/2 -translate-x-1/2 z-20 w-48 bg-slate-950/90 border border-white/15 rounded-full p-1",
+				className: "pointer-events-none absolute bottom-40 left-1/2 -translate-x-1/2 z-20 w-48 bg-slate-950/90 border border-white/15 rounded-full p-1",
 				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 					className: "h-2 rounded-full bg-gradient-to-r from-emerald-400 via-amber-400 to-rose-500",
 					style: { width: `${shotPowerUi}%` }
@@ -50510,7 +50726,7 @@ var MatchCanvas3D = ({ config, homeTeam, awayTeam, stadium, settings, onOpenSett
 							className: activePlayerInfo.autoPilot ? "text-amber-400 font-semibold" : "text-emerald-400 font-semibold",
 							children: activePlayerInfo.autoPilot ? isRtl ? "تلقائي (3ث)" : "AUTO (3s idle)" : isRtl ? "يدوي" : "MANUAL"
 						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						!homeHasPossession && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 							onClick: () => engineActionsRef.current.switchPlayer(),
 							className: "ms-2 flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-500 text-slate-950 font-bold text-[11px] hover:bg-emerald-400",
 							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Repeat, { className: "w-3 h-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: isRtl ? "تبديل (C)" : "Switch (C)" })]
@@ -50531,27 +50747,41 @@ var MatchCanvas3D = ({ config, homeTeam, awayTeam, stadium, settings, onOpenSett
 					}, tactic))]
 				})]
 			}),
+			!paused && phase !== "HalfTime" && phase !== "FullTime" && phase !== "PenaltyShootout" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				className: "pointer-events-none absolute bottom-2.5 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center",
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "bg-[#060d0a]/78 backdrop-blur-sm border border-white/20 rounded-xl p-1 shadow-2xl",
+					children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("canvas", {
+						ref: radarCanvasRef,
+						width: 440,
+						height: 272,
+						className: "block w-[196px] sm:w-[236px] h-[122px] sm:h-[146px] rounded-lg"
+					})
+				})
+			}),
 			!settings.controls.showOnScreenTouch && !paused && phase !== "HalfTime" && phase !== "FullTime" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-				className: "pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-3 px-4 py-2 rounded-lg bg-[#0c111a]/82 border border-white/10 text-[11px] text-slate-300 whitespace-nowrap",
+				className: "pointer-events-none hidden lg:flex absolute bottom-3 end-4 z-20 items-center gap-3 px-3.5 py-1.5 rounded-lg bg-[#0c111a]/82 border border-white/10 text-[11px] text-slate-300 whitespace-nowrap",
 				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: copy.hud.hints })
 			}),
 			settings.controls.showOnScreenTouch && !paused && phase !== "HalfTime" && phase !== "FullTime" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 				className: "absolute inset-0 pointer-events-none z-20 touch-none-select",
 				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-					onTouchStart: handleJoystickStart,
-					onTouchMove: handleJoystickMove,
-					onTouchEnd: handleJoystickEnd,
+					onPointerDown: handleJoystickPointerDown,
+					onPointerMove: handleJoystickPointerMove,
+					onPointerUp: handleJoystickPointerEnd,
+					onPointerCancel: handleJoystickPointerEnd,
 					style: {
-						width: `${112 * settings.controls.joystickSize}px`,
-						height: `${112 * settings.controls.joystickSize}px`,
-						opacity: settings.controls.buttonOpacity
+						width: `${116 * settings.controls.joystickSize}px`,
+						height: `${116 * settings.controls.joystickSize}px`,
+						opacity: settings.controls.buttonOpacity,
+						touchAction: "none"
 					},
-					className: "pointer-events-auto absolute bottom-8 left-8 rounded-full border-2 border-white/25 bg-slate-950/50 flex items-center justify-center",
+					className: "pointer-events-auto absolute bottom-7 left-7 rounded-full border-2 border-white/30 bg-slate-950/55 flex items-center justify-center shadow-inner",
 					children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 						style: { transform: `translate(${joystickKnob.x}px, ${joystickKnob.y}px)` },
-						className: "w-11 h-11 rounded-full bg-emerald-400/80 border border-white/60"
+						className: "w-12 h-12 rounded-full bg-emerald-400/85 border-2 border-white/70 shadow-lg pointer-events-none"
 					})
-				}), [
+				}), (homeHasPossession ? [
 					{
 						key: "shoot",
 						label: isRtl ? "تسديد" : "SHOOT",
@@ -50580,39 +50810,66 @@ var MatchCanvas3D = ({ config, homeTeam, awayTeam, stadium, settings, onOpenSett
 						key: "sprint",
 						label: isRtl ? "جري" : "RUN",
 						color: "bg-amber-500/85",
-						hold: true
+						holdType: "sprint"
+					}
+				] : [
+					{
+						key: "shoot",
+						label: isRtl ? "قطع" : "TACKLE",
+						color: "bg-orange-500/85",
+						action: () => {
+							touchStateRef.current.tackle = true;
+						}
 					},
 					{
-						key: "switch",
-						label: isRtl ? "تبديل" : "SW",
-						color: "bg-slate-700/85",
+						key: "pass",
+						label: isRtl ? "تبديل" : "SWITCH",
+						color: "bg-emerald-500/85",
 						action: () => {
 							touchStateRef.current.switchPlayer = true;
 						}
 					},
 					{
-						key: "tackle",
-						label: isRtl ? "قطع" : "TCK",
-						color: "bg-orange-500/85",
-						action: () => {
-							touchStateRef.current.tackle = true;
-						}
+						key: "through",
+						label: isRtl ? "ضغط ×2" : "PRESS ×2",
+						color: "bg-sky-500/85",
+						holdType: "doublePress"
+					},
+					{
+						key: "sprint",
+						label: isRtl ? "جري" : "RUN",
+						color: "bg-amber-500/85",
+						holdType: "sprint"
 					}
-				].map((btn) => {
+				]).map((btn) => {
 					const rect = settings.controls.buttons[btn.key];
-					const size = 54 * settings.controls.buttonSize * (rect?.scale || 1);
+					const size = 56 * settings.controls.buttonSize * (rect?.scale || 1);
 					return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 						type: "button",
 						onPointerDown: (e) => {
 							e.preventDefault();
-							if ("hold" in btn && btn.hold) touchStateRef.current.sprint = true;
-							else if ("action" in btn && btn.action) btn.action();
+							if ("holdType" in btn) {
+								if (btn.holdType === "sprint") touchStateRef.current.sprint = true;
+								if (btn.holdType === "doublePress") touchStateRef.current.doublePress = true;
+							} else if ("action" in btn && btn.action) btn.action();
 						},
 						onPointerUp: () => {
-							if ("hold" in btn && btn.hold) touchStateRef.current.sprint = false;
+							if ("holdType" in btn) {
+								if (btn.holdType === "sprint") touchStateRef.current.sprint = false;
+								if (btn.holdType === "doublePress") touchStateRef.current.doublePress = false;
+							}
 						},
 						onPointerCancel: () => {
-							if ("hold" in btn && btn.hold) touchStateRef.current.sprint = false;
+							if ("holdType" in btn) {
+								if (btn.holdType === "sprint") touchStateRef.current.sprint = false;
+								if (btn.holdType === "doublePress") touchStateRef.current.doublePress = false;
+							}
+						},
+						onPointerLeave: () => {
+							if ("holdType" in btn) {
+								if (btn.holdType === "sprint") touchStateRef.current.sprint = false;
+								if (btn.holdType === "doublePress") touchStateRef.current.doublePress = false;
+							}
 						},
 						style: {
 							left: `${rect.xPercent}%`,
@@ -50620,11 +50877,12 @@ var MatchCanvas3D = ({ config, homeTeam, awayTeam, stadium, settings, onOpenSett
 							width: `${size}px`,
 							height: `${size}px`,
 							opacity: settings.controls.buttonOpacity,
-							transform: "translate(-50%, -50%)"
+							transform: "translate(-50%, -50%)",
+							touchAction: "none"
 						},
-						className: `pointer-events-auto absolute rounded-full ${btn.color} border border-white/40 text-[11px] font-bold text-white flex items-center justify-center shadow-lg active:scale-95`,
+						className: `pointer-events-auto absolute rounded-full ${btn.color} border border-white/45 text-[11px] font-bold text-white flex items-center justify-center shadow-lg active:scale-95`,
 						children: btn.label
-					}, btn.key);
+					}, `${homeHasPossession ? "att" : "def"}-${btn.key}`);
 				})]
 			}),
 			(paused || phase === "HalfTime" || phase === "FullTime") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
@@ -56927,7 +57185,7 @@ var import_jszip_min = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((
 		}, {}, [10])(10);
 	});
 })))(), 1);
-var build_default = "name: Build World Football 3D APK\n\non:\n  workflow_dispatch:\n    inputs:\n      build_target:\n        description: 'Build Target'\n        required: true\n        default: 'android-apk'\n        type: choice\n        options:\n          - android-apk\n          - unity-android-apk-debug\n          - unity-android-apk-release\n      publish_release:\n        description: 'Also publish GitHub Release'\n        required: false\n        default: false\n        type: boolean\n\nenv:\n  UNITY_VERSION: 6000.0.32f1\n  UNITY_PROJECT_PATH: WORLD-FOOTBALL-3D\n  APP_VERSION: 1.0.${{ github.run_number }}\n\njobs:\n  build-android-apk:\n    name: Build Installable Android APK (Zero Secrets Required)\n    if: ${{ github.event.inputs.build_target == 'android-apk' || github.event.inputs.build_target == '' }}\n    runs-on: ubuntu-latest\n    steps:\n      - name: Checkout repository\n        uses: actions/checkout@v4\n\n      - name: Setup Node.js\n        uses: actions/setup-node@v4\n        with:\n          node-version: '22'\n\n      - name: Setup Java 21\n        uses: actions/setup-java@v4\n        with:\n          distribution: 'temurin'\n          java-version: '21'\n\n      - name: Setup Android SDK\n        uses: android-actions/setup-android@v3\n\n      - name: Install dependencies\n        run: npm install --legacy-peer-deps\n\n      - name: Run TypeScript check\n        run: npm run lint\n\n      - name: Build production game bundle\n        run: npm run build\n\n      - name: Sync assets into native Android project\n        run: npx cap sync android\n\n      - name: Compile Android Debug APK\n        working-directory: android\n        run: |\n          chmod +x gradlew\n          ./gradlew assembleDebug\n\n      - name: Prepare APK artifact\n        shell: bash\n        run: |\n          mkdir -p out-apk\n          APK_SRC=\"android/app/build/outputs/apk/debug/app-debug.apk\"\n          if [ ! -s \"$APK_SRC\" ]; then\n            echo \"ERROR: app-debug.apk was not generated\"\n            exit 1\n          fi\n          cp \"$APK_SRC\" \"out-apk/WorldFootball3D-v${{ env.APP_VERSION }}.apk\"\n          ls -lh out-apk/\n\n      - name: Upload Android APK Artifact\n        uses: actions/upload-artifact@v4\n        with:\n          name: WorldFootball3D-APK-v${{ env.APP_VERSION }}\n          path: out-apk/*.apk\n          if-no-files-found: error\n\n      - name: Create GitHub Release (Optional)\n        if: ${{ github.event.inputs.publish_release == true }}\n        uses: softprops/action-gh-release@v2\n        with:\n          tag_name: v${{ env.APP_VERSION }}\n          name: World Football 3D v${{ env.APP_VERSION }}\n          files: out-apk/*.apk\n          generate_release_notes: true\n\n  build-unity-android-apk:\n    name: Build Unity 6 Android APK (Requires Unity Secrets)\n    if: ${{ github.event.inputs.build_target == 'unity-android-apk-debug' || github.event.inputs.build_target == 'unity-android-apk-release' }}\n    runs-on: ubuntu-latest\n    steps:\n      - name: Checkout repository\n        uses: actions/checkout@v4\n        with:\n          lfs: true\n\n      - name: Check Unity Secrets\n        shell: bash\n        run: |\n          if [ -z \"${{ secrets.UNITY_LICENSE }}\" ]; then\n            echo \"::error::UNITY_LICENSE secret is missing. For an instant APK with zero secrets, select build_target = android-apk.\"\n            exit 1\n          fi\n\n      - name: Cache Unity Library\n        uses: actions/cache@v4\n        with:\n          path: ${{ env.UNITY_PROJECT_PATH }}/Library\n          key: Library-Android-${{ hashFiles('WORLD-FOOTBALL-3D/Assets/**', 'WORLD-FOOTBALL-3D/Packages/**', 'WORLD-FOOTBALL-3D/ProjectSettings/**') }}\n          restore-keys: |\n            Library-Android-\n\n      - name: Run Unity EditMode Automated Tests\n        uses: game-ci/unity-test-runner@v4\n        env:\n          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}\n          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}\n          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}\n        with:\n          projectPath: ${{ env.UNITY_PROJECT_PATH }}\n          unityVersion: ${{ env.UNITY_VERSION }}\n          testMode: EditMode\n          artifactsPath: TestResults\n\n      - name: Build Debug Unity APK\n        if: ${{ github.event.inputs.build_target == 'unity-android-apk-debug' }}\n        uses: game-ci/unity-builder@v4\n        env:\n          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}\n          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}\n          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}\n        with:\n          projectPath: ${{ env.UNITY_PROJECT_PATH }}\n          unityVersion: ${{ env.UNITY_VERSION }}\n          targetPlatform: Android\n          androidAppBundle: false\n          androidTargetSdkVersion: AndroidApiLevel35\n          androidExportType: androidPackage\n          buildName: WorldFootball3D-Unity-Debug-${{ env.APP_VERSION }}\n          buildsPath: Build/Android\n          buildMethod: WorldFootball3D.Build.AndroidBuildScript.BuildDebugApk\n\n      - name: Build Release Unity APK\n        if: ${{ github.event.inputs.build_target == 'unity-android-apk-release' }}\n        uses: game-ci/unity-builder@v4\n        env:\n          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}\n          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}\n          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}\n        with:\n          projectPath: ${{ env.UNITY_PROJECT_PATH }}\n          unityVersion: ${{ env.UNITY_VERSION }}\n          targetPlatform: Android\n          androidAppBundle: false\n          androidTargetSdkVersion: AndroidApiLevel35\n          androidKeystoreName: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}\n          androidKeystorePass: ${{ secrets.ANDROID_KEYSTORE_PASS }}\n          androidKeyaliasName: ${{ secrets.ANDROID_KEYALIAS_NAME }}\n          androidKeyaliasPass: ${{ secrets.ANDROID_KEYALIAS_PASS }}\n          buildName: WorldFootball3D-Unity-Release-${{ env.APP_VERSION }}\n          buildsPath: Build/Android\n          buildMethod: WorldFootball3D.Build.AndroidBuildScript.BuildReleaseApk\n\n      - name: Upload Unity APK Artifact\n        uses: actions/upload-artifact@v4\n        with:\n          name: WorldFootball3D-Unity-APK-v${{ env.APP_VERSION }}\n          path: |\n            Build/Android/**/*.apk\n            WORLD-FOOTBALL-3D/Build/Android/**/*.apk\n          if-no-files-found: error\n";
+var build_default = "name: Build World Football 3D APK\n\non:\n  workflow_dispatch:\n    inputs:\n      build_target:\n        description: 'Build Target'\n        required: true\n        default: 'android-apk'\n        type: choice\n        options:\n          - android-apk\n          - unity-android-apk-debug\n          - unity-android-apk-release\n      publish_release:\n        description: 'Also publish GitHub Release'\n        required: false\n        default: false\n        type: boolean\n\nenv:\n  UNITY_VERSION: 6000.0.32f1\n  UNITY_PROJECT_PATH: WORLD-FOOTBALL-3D\n  APP_VERSION: 1.0.${{ github.run_number }}\n\njobs:\n  build-android-apk:\n    name: Build Installable Android APK (Zero Secrets Required)\n    if: ${{ github.event.inputs.build_target == 'android-apk' || github.event.inputs.build_target == '' }}\n    runs-on: ubuntu-latest\n    steps:\n      - name: Checkout repository\n        uses: actions/checkout@v4\n\n      - name: Setup Node.js\n        uses: actions/setup-node@v4\n        with:\n          node-version: '22'\n\n      - name: Setup Java 21\n        uses: actions/setup-java@v4\n        with:\n          distribution: 'temurin'\n          java-version: '21'\n\n      - name: Configure Android SDK & Licenses\n        shell: bash\n        run: |\n          SDK_ROOT=\"${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}\"\n          echo \"ANDROID_HOME=$SDK_ROOT\" >> \"$GITHUB_ENV\"\n          echo \"ANDROID_SDK_ROOT=$SDK_ROOT\" >> \"$GITHUB_ENV\"\n          mkdir -p \"$SDK_ROOT/licenses\"\n\n          printf '24333f8a63b6825ea9c5514f83c2829b004d1fee\\n8933bad161af4178b1185d1a37fbf41ea5269c55\\nd56f5187479451eabf01fb78af6dfcb131a6481e\\n' > \"$SDK_ROOT/licenses/android-sdk-license\"\n          printf '84831b9409646a918e30573bab4c9c91346d8abd\\n' > \"$SDK_ROOT/licenses/android-sdk-preview-license\"\n          printf '601085b94cd77f0b54ff86406957099ebe79c4d6\\n' > \"$SDK_ROOT/licenses/android-googletv-license\"\n          printf '33b6a2b64607f11b759f320ef9dff4ae5c47d97a\\n' > \"$SDK_ROOT/licenses/google-gdk-license\"\n\n          SDKMANAGER=$(find \"$SDK_ROOT/cmdline-tools\" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)\n          if [ -n \"$SDKMANAGER\" ]; then\n            printf 'y\\ny\\ny\\ny\\ny\\ny\\ny\\ny\\ny\\ny\\n' > /tmp/sdk_yes.txt\n            \"$SDKMANAGER\" --sdk_root=\"$SDK_ROOT\" --licenses < /tmp/sdk_yes.txt >/dev/null 2>&1 || true\n            if [ ! -d \"$SDK_ROOT/platforms/android-35\" ] || [ ! -d \"$SDK_ROOT/build-tools/35.0.0\" ]; then\n              \"$SDKMANAGER\" --sdk_root=\"$SDK_ROOT\" \"platforms;android-35\" \"build-tools;35.0.0\" \"platform-tools\" < /tmp/sdk_yes.txt\n            fi\n          fi\n\n          printf 'sdk.dir=%s\\n' \"$SDK_ROOT\" > android/local.properties\n\n      - name: Install dependencies\n        run: npm install --legacy-peer-deps\n\n      - name: Run TypeScript check\n        run: npm run lint\n\n      - name: Build production game bundle\n        run: npm run build\n\n      - name: Sync assets into native Android project\n        run: npx cap sync android\n\n      - name: Compile Android Debug APK\n        working-directory: android\n        run: |\n          chmod +x gradlew\n          ./gradlew assembleDebug --no-daemon\n\n      - name: Prepare APK artifact\n        shell: bash\n        run: |\n          mkdir -p out-apk\n          APK_SRC=\"android/app/build/outputs/apk/debug/app-debug.apk\"\n          if [ ! -s \"$APK_SRC\" ]; then\n            echo \"ERROR: app-debug.apk was not generated\"\n            exit 1\n          fi\n          cp \"$APK_SRC\" \"out-apk/WorldFootball3D-v${{ env.APP_VERSION }}.apk\"\n          ls -lh out-apk/\n\n      - name: Upload Android APK Artifact\n        uses: actions/upload-artifact@v4\n        with:\n          name: WorldFootball3D-APK-v${{ env.APP_VERSION }}\n          path: out-apk/*.apk\n          if-no-files-found: error\n\n      - name: Create GitHub Release (Optional)\n        if: ${{ github.event.inputs.publish_release == true }}\n        uses: softprops/action-gh-release@v2\n        with:\n          tag_name: v${{ env.APP_VERSION }}\n          name: World Football 3D v${{ env.APP_VERSION }}\n          files: out-apk/*.apk\n          generate_release_notes: true\n\n  build-unity-android-apk:\n    name: Build Unity 6 Android APK (Requires Unity Secrets)\n    if: ${{ github.event.inputs.build_target == 'unity-android-apk-debug' || github.event.inputs.build_target == 'unity-android-apk-release' }}\n    runs-on: ubuntu-latest\n    steps:\n      - name: Checkout repository\n        uses: actions/checkout@v4\n        with:\n          lfs: true\n\n      - name: Check Unity Secrets\n        shell: bash\n        run: |\n          if [ -z \"${{ secrets.UNITY_LICENSE }}\" ]; then\n            echo \"::error::UNITY_LICENSE secret is missing. For an instant APK with zero secrets, select build_target = android-apk.\"\n            exit 1\n          fi\n\n      - name: Cache Unity Library\n        uses: actions/cache@v4\n        with:\n          path: ${{ env.UNITY_PROJECT_PATH }}/Library\n          key: Library-Android-${{ hashFiles('WORLD-FOOTBALL-3D/Assets/**', 'WORLD-FOOTBALL-3D/Packages/**', 'WORLD-FOOTBALL-3D/ProjectSettings/**') }}\n          restore-keys: |\n            Library-Android-\n\n      - name: Run Unity EditMode Automated Tests\n        uses: game-ci/unity-test-runner@v4\n        env:\n          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}\n          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}\n          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}\n        with:\n          projectPath: ${{ env.UNITY_PROJECT_PATH }}\n          unityVersion: ${{ env.UNITY_VERSION }}\n          testMode: EditMode\n          artifactsPath: TestResults\n\n      - name: Build Debug Unity APK\n        if: ${{ github.event.inputs.build_target == 'unity-android-apk-debug' }}\n        uses: game-ci/unity-builder@v4\n        env:\n          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}\n          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}\n          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}\n        with:\n          projectPath: ${{ env.UNITY_PROJECT_PATH }}\n          unityVersion: ${{ env.UNITY_VERSION }}\n          targetPlatform: Android\n          androidAppBundle: false\n          androidTargetSdkVersion: AndroidApiLevel35\n          androidExportType: androidPackage\n          buildName: WorldFootball3D-Unity-Debug-${{ env.APP_VERSION }}\n          buildsPath: Build/Android\n          buildMethod: WorldFootball3D.Build.AndroidBuildScript.BuildDebugApk\n\n      - name: Build Release Unity APK\n        if: ${{ github.event.inputs.build_target == 'unity-android-apk-release' }}\n        uses: game-ci/unity-builder@v4\n        env:\n          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}\n          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}\n          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}\n        with:\n          projectPath: ${{ env.UNITY_PROJECT_PATH }}\n          unityVersion: ${{ env.UNITY_VERSION }}\n          targetPlatform: Android\n          androidAppBundle: false\n          androidTargetSdkVersion: AndroidApiLevel35\n          androidKeystoreName: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}\n          androidKeystorePass: ${{ secrets.ANDROID_KEYSTORE_PASS }}\n          androidKeyaliasName: ${{ secrets.ANDROID_KEYALIAS_NAME }}\n          androidKeyaliasPass: ${{ secrets.ANDROID_KEYALIAS_PASS }}\n          buildName: WorldFootball3D-Unity-Release-${{ env.APP_VERSION }}\n          buildsPath: Build/Android\n          buildMethod: WorldFootball3D.Build.AndroidBuildScript.BuildReleaseApk\n\n      - name: Upload Unity APK Artifact\n        uses: actions/upload-artifact@v4\n        with:\n          name: WorldFootball3D-Unity-APK-v${{ env.APP_VERSION }}\n          path: |\n            Build/Android/**/*.apk\n            WORLD-FOOTBALL-3D/Build/Android/**/*.apk\n          if-no-files-found: error\n";
 // WORLD-FOOTBALL-3D/.gitignore?raw
 var _gitignore_raw_default = "# Unity generated folders (never commit)\n/[Ll]ibrary/\n/[Tt]emp/\n/[Oo]bj/\n/[Bb]uild/\n/[Bb]uilds/\n/[Ll]ogs/\n/[Uu]ser[Ss]ettings/\n/[Mm]emoryCaptures/\n/Assets/AssetStoreTools/\n\n# IDE & OS\n.vs/\n.idea/\n.vscode/\n*.csproj\n*.unityproj\n*.sln\n*.suo\n*.tmp\n*.user\n*.userprefs\n*.pidb\n*.booproj\n*.svd\n*.pdb\n*.mdb\n*.opendb\n*.VC.db\n.DS_Store\n\n# Android signing secrets (never commit keystores or passwords)\n*.keystore\n*.jks\n*.p12\nkey.properties\nlocal.properties\n";
 // WORLD-FOOTBALL-3D/.gitattributes?raw

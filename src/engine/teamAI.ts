@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { FORMATION_LAYOUTS } from '../data/worldDatabase';
 import type { MatchConfig, TeamData } from '../types/football';
-import type { BallState } from './footballPhysics';
+import { BALL_RADIUS, type BallState } from './footballPhysics';
 import { HALF_L, HALF_W } from './stadiumBuilder';
 import type { DifficultyProfile, SimPlayer } from './goalkeeperAI';
 
@@ -78,6 +78,7 @@ export interface PlayerIntent {
   shoot: boolean;
   skill: boolean;
   tackle: boolean;
+  doublePress?: boolean;
   shotCharge: number; // 0..1
 }
 
@@ -88,6 +89,8 @@ export interface AIUpdateActions {
   isPass: boolean;
   foulCommittedBy: SimPlayer | null;
   foulVictim: SimPlayer | null;
+  homeHasPossession: boolean;
+  doublePressPlayerIdx: number | null;
 }
 
 const _tmpDir = new THREE.Vector3();
@@ -108,6 +111,39 @@ export function updateOutfieldAndTeams(
   dt: number,
   humanAutoPilot = false
 ): AIUpdateActions {
+  // Identify closest & second-closest player to ball per team (for pressing / 2-man press)
+  let closestHomeIdx = -1;
+  let closestHomeDist = 999;
+  let secondHomeIdx = -1;
+  let secondHomeDist = 999;
+  let closestAwayIdx = -1;
+  let closestAwayDist = 999;
+
+  players.forEach((p) => {
+    if (p.index === 0 || p.redCard) return;
+    const d = p.pos.distanceTo(ball.pos);
+    if (p.team === 'home') {
+      if (d < closestHomeDist) {
+        closestHomeDist = d;
+        closestHomeIdx = p.index;
+      }
+      if (p.index !== controlledHomeIdx && d < secondHomeDist) {
+        secondHomeDist = d;
+        secondHomeIdx = p.index;
+      }
+    } else if (p.team === 'away' && d < closestAwayDist) {
+      closestAwayDist = d;
+      closestAwayIdx = p.index;
+    }
+  });
+
+  const homeHasBall =
+    (ball.lastTouchTeam === 'home' && closestHomeDist <= closestAwayDist + 1.45) ||
+    (closestHomeDist < 1.35 && closestAwayDist > 1.45);
+  const awayHasBall = !homeHasBall && ball.lastTouchTeam === 'away' && closestAwayDist < closestHomeDist + 1.5;
+
+  const doublePressActive = Boolean(humanIntent.doublePress && !homeHasBall && secondHomeIdx !== -1);
+
   const actions: AIUpdateActions = {
     kickedBy: null,
     kickPower: 0,
@@ -115,28 +151,9 @@ export function updateOutfieldAndTeams(
     isPass: false,
     foulCommittedBy: null,
     foulVictim: null,
+    homeHasPossession: homeHasBall,
+    doublePressPlayerIdx: doublePressActive ? secondHomeIdx : null,
   };
-
-  // Identify closest player to ball per team (for pressing / chasing)
-  let closestHomeIdx = -1;
-  let closestHomeDist = 999;
-  let closestAwayIdx = -1;
-  let closestAwayDist = 999;
-
-  players.forEach((p) => {
-    if (p.index === 0 || p.redCard) return;
-    const d = p.pos.distanceTo(ball.pos);
-    if (p.team === 'home' && d < closestHomeDist) {
-      closestHomeDist = d;
-      closestHomeIdx = p.index;
-    } else if (p.team === 'away' && d < closestAwayDist) {
-      closestAwayDist = d;
-      closestAwayIdx = p.index;
-    }
-  });
-
-  const homeHasBall = ball.lastTouchTeam === 'home' && closestHomeDist < closestAwayDist + 1.5;
-  const awayHasBall = ball.lastTouchTeam === 'away' && closestAwayDist < closestHomeDist + 1.5;
 
   players.forEach((p) => {
     if (p.index === 0 || p.redCard) return;
@@ -159,6 +176,28 @@ export function updateOutfieldAndTeams(
     const sprintMaxSpeed = 9.45 * paceFactor;
 
     const distToBall = Math.hypot(ball.pos.x - p.pos.x, ball.pos.z - p.pos.z);
+
+    // Distance to nearest active opponent (used for tight shielding vs open-space sprint dribble)
+    let nearestOppDist = 99;
+    players.forEach((o) => {
+      if (o.team === p.team || o.redCard) return;
+      const od = Math.hypot(o.pos.x - p.pos.x, o.pos.z - p.pos.z);
+      if (od < nearestOppDist) nearestOppDist = od;
+    });
+
+    const isCurrentCarrier =
+      ball.lastTouchTeam === p.team && ball.lastTouchPlayerIndex === p.index && distToBall < 1.55;
+    const teammateHasControl =
+      ball.lastTouchTeam === p.team &&
+      ball.lastTouchPlayerIndex !== p.index &&
+      ball.lastTouchPlayerIndex > 0 &&
+      players.some(
+        (m) =>
+          m.team === p.team &&
+          m.index === ball.lastTouchPlayerIndex &&
+          !m.redCard &&
+          Math.hypot(m.pos.x - ball.pos.x, m.pos.z - ball.pos.z) < 1.35
+      );
 
     if (p.tackleTimer > 0) {
       // Sliding tackle deceleration
@@ -194,33 +233,50 @@ export function updateOutfieldAndTeams(
       else p.stamina = Math.min(100, p.stamina + 7 * dt);
 
       const topSpeed = sprinting ? sprintMaxSpeed : baseMaxSpeed;
-      if (mag > 0.08) {
+      if (mag > 0.06) {
         const nx = intent.moveX / mag;
         const nz = intent.moveZ / mag;
         const targetVx = nx * topSpeed * Math.min(1, mag);
         const targetVz = nz * topSpeed * Math.min(1, mag);
-        p.vel.x = THREE.MathUtils.lerp(p.vel.x, targetVx, Math.min(1, 10 * dt));
-        p.vel.z = THREE.MathUtils.lerp(p.vel.z, targetVz, Math.min(1, 10 * dt));
+        // Responsive 360° acceleration & direction change
+        p.vel.x = THREE.MathUtils.lerp(p.vel.x, targetVx, Math.min(1, 16 * dt));
+        p.vel.z = THREE.MathUtils.lerp(p.vel.z, targetVz, Math.min(1, 16 * dt));
         const targetRot = Math.atan2(nx, nz);
         let diff = targetRot - p.rotY;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        p.rotY += diff * Math.min(1, 12 * dt);
+        p.rotY += diff * Math.min(1, 19 * dt);
       } else {
-        p.vel.multiplyScalar(Math.max(0, 1 - 11 * dt));
+        p.vel.multiplyScalar(Math.max(0, 1 - 14 * dt));
       }
 
       p.pos.addScaledVector(p.vel, dt);
 
-      // Dribble control if close to ball
-      if (distToBall < 1.05 && ball.pos.y < 1.1 && p.kickTimer <= 0) {
-        const leadDist = 0.72;
+      // Realistic foot-locked possession & solo open-space dribble stride
+      const spdNow = Math.hypot(p.vel.x, p.vel.z);
+      const trapRange = isCurrentCarrier ? 1.48 : 1.24;
+      if (distToBall < trapRange && ball.pos.y < 1.35 && p.kickTimer <= 0) {
+        const runningAlone = isCurrentCarrier && spdNow > 5.8 && nearestOppDist > 2.6;
+        // Close foot lock (0.44m) when standing/shielding; pushes ahead (0.85m-1.18m) when running solo
+        let leadDist = 0.44;
+        if (runningAlone) {
+          const sprintFactor = Math.min(1, (spdNow - 5.5) / 4.0);
+          const stridePulse = Math.abs(Math.sin(p.phase * 0.55)) * 0.16;
+          leadDist = THREE.MathUtils.lerp(0.68, 1.15, sprintFactor) + stridePulse;
+        } else if (spdNow > 1.6) {
+          leadDist = 0.46 + Math.min(0.2, spdNow * 0.032);
+        }
+
         const targetBx = p.pos.x + Math.sin(p.rotY) * leadDist;
         const targetBz = p.pos.z + Math.cos(p.rotY) * leadDist;
-        ball.pos.x = THREE.MathUtils.lerp(ball.pos.x, targetBx, Math.min(1, 14 * dt));
-        ball.pos.z = THREE.MathUtils.lerp(ball.pos.z, targetBz, Math.min(1, 14 * dt));
-        ball.vel.x = p.vel.x * 1.06;
-        ball.vel.z = p.vel.z * 1.06;
+        const tetherRate = runningAlone ? 12.5 : 18.5;
+        ball.pos.x = THREE.MathUtils.lerp(ball.pos.x, targetBx, Math.min(1, tetherRate * dt));
+        ball.pos.z = THREE.MathUtils.lerp(ball.pos.z, targetBz, Math.min(1, tetherRate * dt));
+        ball.pos.y = THREE.MathUtils.lerp(ball.pos.y, BALL_RADIUS, Math.min(1, 18 * dt));
+        ball.vel.x = p.vel.x * 0.96;
+        ball.vel.y = 0;
+        ball.vel.z = p.vel.z * 0.96;
+        ball.spin.multiplyScalar(0.8);
         ball.lastTouchTeam = p.team;
         ball.lastTouchPlayerIndex = p.index;
       }
@@ -241,7 +297,7 @@ export function updateOutfieldAndTeams(
       }
 
       // Passing / Through / Shooting when in reach of ball
-      if (distToBall < 1.75 && ball.pos.y < 1.5 && p.kickTimer <= 0) {
+      if (distToBall < 1.85 && ball.pos.y < 1.5 && p.kickTimer <= 0) {
         if (intent.shoot) {
           const goalZ = isHome ? HALF_L : -HALF_L;
           const aimOffset = intent.moveX * 3.1;
@@ -300,9 +356,10 @@ export function updateOutfieldAndTeams(
         }
       }
     } else {
-      // Intelligent Tactical AI Player
+      // Intelligent Tactical AI Player (also handles Auto-Pilot after 3s idle)
       const hasBallTeam = isHome ? homeHasBall : awayHasBall;
       const isChaser = isHome ? p.index === closestHomeIdx : p.index === closestAwayIdx;
+      const oppGoalZ = isHome ? HALF_L : -HALF_L;
 
       // Compute dynamic tactical anchor based on formation + ball position + tactical style
       let tactShiftZ = 0;
@@ -332,11 +389,24 @@ export function updateOutfieldAndTeams(
       );
       p.aiAnchor.set(anchorX, 0, anchorZ);
 
-      const pressChance = isHome ? 0.85 : difficulty.pressIntensity;
-      if (isChaser && (!hasBallTeam || distToBall < 14) && Math.random() < pressChance + 0.25) {
+      const pressChance = isHome ? 0.88 : difficulty.pressIntensity;
+      const isDoublePresser = doublePressActive && isHome && p.index === secondHomeIdx;
+      if (isCurrentCarrier) {
+        // AI currently carrying the ball: sprint/drive toward opponent goal with slight wing awareness
+        const goalDriveX = THREE.MathUtils.clamp(p.pos.x * 0.65, -14, 14);
+        _targetPos.set(goalDriveX, 0, oppGoalZ);
+      } else if (isDoublePresser) {
+        // 2-Man Press: sprint straight to press the ball carrier alongside controlled player
+        _targetPos.copy(ball.pos);
+      } else if (isChaser && !teammateHasControl && (!hasBallTeam || distToBall < 14) && Math.random() < pressChance + 0.25) {
         _targetPos.copy(ball.pos);
       } else {
         _targetPos.copy(p.aiAnchor);
+        // Keep supporting teammates spread cleanly instead of bunching on the ball
+        if (hasBallTeam && distToBall < 4.2) {
+          const pushAwayX = p.pos.x >= ball.pos.x ? 1 : -1;
+          _targetPos.x = THREE.MathUtils.clamp(_targetPos.x + pushAwayX * 3.5, -HALF_W + 2, HALF_W - 2);
+        }
       }
 
       const dx = _targetPos.x - p.pos.x;
@@ -346,9 +416,15 @@ export function updateOutfieldAndTeams(
       if (dist > 0.6) {
         const nx = dx / dist;
         const nz = dz / dist;
-        const aiSpeed = isChaser ? baseMaxSpeed * 1.08 : baseMaxSpeed * 0.86;
-        p.vel.x = THREE.MathUtils.lerp(p.vel.x, nx * aiSpeed, Math.min(1, 7 * dt));
-        p.vel.z = THREE.MathUtils.lerp(p.vel.z, nz * aiSpeed, Math.min(1, 7 * dt));
+        const aiSpeed = isCurrentCarrier
+          ? (nearestOppDist > 3.0 ? sprintMaxSpeed * 0.92 : baseMaxSpeed * 0.96)
+          : isDoublePresser
+          ? sprintMaxSpeed * 0.95
+          : isChaser
+          ? baseMaxSpeed * 1.08
+          : baseMaxSpeed * 0.86;
+        p.vel.x = THREE.MathUtils.lerp(p.vel.x, nx * aiSpeed, Math.min(1, 8.5 * dt));
+        p.vel.z = THREE.MathUtils.lerp(p.vel.z, nz * aiSpeed, Math.min(1, 8.5 * dt));
         p.rotY = Math.atan2(nx, nz);
       } else {
         p.vel.multiplyScalar(Math.max(0, 1 - 8 * dt));
@@ -356,62 +432,72 @@ export function updateOutfieldAndTeams(
       }
       p.pos.addScaledVector(p.vel, dt);
 
-      // AI ball interaction (dribble, pass, or shoot)
-      if (distToBall < 1.25 && ball.pos.y < 1.3 && p.kickTimer <= 0 && p.reactionCooldown <= 0) {
-        const oppGoalZ = isHome ? HALF_L : -HALF_L;
+      // AI ball carrying & decision-making (don't steal off own teammate's feet)
+      if (!teammateHasControl && distToBall < 1.32 && ball.pos.y < 1.35 && p.kickTimer <= 0) {
         const distToGoal = Math.hypot(ball.pos.x, oppGoalZ - ball.pos.z);
+        const aiSpd = Math.hypot(p.vel.x, p.vel.z);
 
-        // Shoot if in realistic shooting range!
-        if (distToGoal < 26 && Math.random() < 0.35 + (isHome ? 0.2 : difficulty.decisionRate * 0.45)) {
-          const err = isHome ? 0.08 : difficulty.shotErrorRad;
-          const aimX = (Math.random() - 0.5) * 5.8 + (Math.random() - 0.5) * err * 16;
-          _tmpDir.set(aimX - ball.pos.x, 0, oppGoalZ - ball.pos.z).normalize();
-          const pwr = 22 + Math.random() * 8;
-          ball.vel.set(_tmpDir.x * pwr, 2.5 + Math.random() * 2.8, _tmpDir.z * pwr);
-          ball.spin.set(0, (Math.random() - 0.5) * 7, 0);
-          ball.lastTouchTeam = p.team;
-          ball.lastTouchPlayerIndex = p.index;
-          p.kickTimer = 0.35;
-          p.reactionCooldown = difficulty.reactionDelay + 0.15;
-          actions.kickedBy = p;
-          actions.kickPower = 0.8;
-          actions.isShot = true;
-        } else {
-          // Look for progressive forward teammate pass
-          const mates = players.filter(
-            (m) =>
-              m.team === p.team &&
-              m.index !== p.index &&
-              !m.redCard &&
-              (m.pos.z - p.pos.z) * attackDir > 2.5
-          );
-          if (mates.length > 0 && Math.random() < 0.48) {
-            const mate = mates[Math.floor(Math.random() * mates.length)];
-            const err = isHome ? 0.06 : difficulty.passErrorRad;
-            _tmpDir.set(
-              mate.pos.x - ball.pos.x + (Math.random() - 0.5) * err * 12,
-              0,
-              mate.pos.z - ball.pos.z + (Math.random() - 0.5) * err * 12
-            );
-            const d = _tmpDir.length() || 1;
-            _tmpDir.normalize();
-            const spd = THREE.MathUtils.clamp(d * 0.85, 11, 22);
-            ball.vel.set(_tmpDir.x * spd, 0.8, _tmpDir.z * spd);
-            ball.lastTouchTeam = p.team;
-            ball.lastTouchPlayerIndex = p.index;
+        // Smooth foot-locked carry + open-space stride push-ahead
+        const runningAlone = isCurrentCarrier && aiSpd > 5.6 && nearestOppDist > 2.8;
+        const leadDist = runningAlone
+          ? THREE.MathUtils.lerp(0.68, 1.1, Math.min(1, (aiSpd - 5.4) / 3.8)) + Math.abs(Math.sin(p.phase * 0.5)) * 0.14
+          : 0.46;
+        const targetBx = p.pos.x + Math.sin(p.rotY) * leadDist;
+        const targetBz = p.pos.z + Math.cos(p.rotY) * leadDist;
+        ball.pos.x = THREE.MathUtils.lerp(ball.pos.x, targetBx, Math.min(1, (runningAlone ? 12 : 17) * dt));
+        ball.pos.z = THREE.MathUtils.lerp(ball.pos.z, targetBz, Math.min(1, (runningAlone ? 12 : 17) * dt));
+        ball.pos.y = THREE.MathUtils.lerp(ball.pos.y, BALL_RADIUS, Math.min(1, 18 * dt));
+        ball.vel.x = p.vel.x * 0.96;
+        ball.vel.y = 0;
+        ball.vel.z = p.vel.z * 0.96;
+        ball.lastTouchTeam = p.team;
+        ball.lastTouchPlayerIndex = p.index;
+
+        if (p.reactionCooldown <= 0) {
+          // Shoot when inside realistic shooting zone
+          if (distToGoal < 24 && Math.random() < 0.42 + (isHome ? 0.22 : difficulty.decisionRate * 0.42)) {
+            const err = isHome ? 0.08 : difficulty.shotErrorRad;
+            const aimX = (Math.random() - 0.5) * 5.6 + (Math.random() - 0.5) * err * 15;
+            _tmpDir.set(aimX - ball.pos.x, 0, oppGoalZ - ball.pos.z).normalize();
+            const pwr = 22 + Math.random() * 8;
+            ball.vel.set(_tmpDir.x * pwr, 2.5 + Math.random() * 2.8, _tmpDir.z * pwr);
+            ball.spin.set(0, (Math.random() - 0.5) * 7, 0);
             p.kickTimer = 0.35;
-            p.reactionCooldown = difficulty.reactionDelay + 0.12;
+            p.reactionCooldown = difficulty.reactionDelay + 0.35;
             actions.kickedBy = p;
-            actions.kickPower = 0.55;
-            actions.isPass = true;
+            actions.kickPower = 0.8;
+            actions.isShot = true;
           } else {
-            // Dribble forward toward opponent goal
-            _tmpDir.set(0 - p.pos.x, 0, oppGoalZ - p.pos.z).normalize();
-            p.rotY = Math.atan2(_tmpDir.x, _tmpDir.z);
-            ball.vel.set(_tmpDir.x * 8.2, 0.15, _tmpDir.z * 8.2);
-            ball.lastTouchTeam = p.team;
-            ball.lastTouchPlayerIndex = p.index;
-            p.reactionCooldown = 0.12;
+            // Pass primarily when pressured or an open teammate is well ahead; otherwise keep dribbling!
+            const passTriggerChance = nearestOppDist < 3.4 ? 0.62 : 0.18;
+            const mates = players.filter(
+              (m) =>
+                m.team === p.team &&
+                m.index !== p.index &&
+                !m.redCard &&
+                (m.pos.z - p.pos.z) * attackDir > 3.0
+            );
+            if (mates.length > 0 && Math.random() < passTriggerChance) {
+              const mate = mates[Math.floor(Math.random() * mates.length)];
+              const err = isHome ? 0.06 : difficulty.passErrorRad;
+              _tmpDir.set(
+                mate.pos.x - ball.pos.x + (Math.random() - 0.5) * err * 12,
+                0,
+                mate.pos.z - ball.pos.z + (Math.random() - 0.5) * err * 12
+              );
+              const d = _tmpDir.length() || 1;
+              _tmpDir.normalize();
+              const spd = THREE.MathUtils.clamp(d * 0.85, 11, 22);
+              ball.vel.set(_tmpDir.x * spd, 0.75, _tmpDir.z * spd);
+              p.kickTimer = 0.35;
+              p.reactionCooldown = difficulty.reactionDelay + 0.35;
+              actions.kickedBy = p;
+              actions.kickPower = 0.55;
+              actions.isPass = true;
+            } else {
+              // Keep dribbling cleanly until next tactical check
+              p.reactionCooldown = 0.42;
+            }
           }
         }
       }
@@ -423,8 +509,46 @@ export function updateOutfieldAndTeams(
 
     const spd = Math.hypot(p.vel.x, p.vel.z);
     p.phase += dt * (2.2 + spd * 1.45);
-    p.pose = distToBall < 1.3 && spd > 1.2 ? 'dribble' : spd > 0.35 ? 'run' : 'idle';
+    p.pose = distToBall < 1.45 && spd > 1.0 ? 'dribble' : spd > 0.35 ? 'run' : 'idle';
   });
+
+  // Physical Player-to-Player Separation Solver (prevents players overlapping or sticking together)
+  for (let i = 0; i < players.length; i++) {
+    const a = players[i];
+    if (a.redCard) continue;
+    for (let j = i + 1; j < players.length; j++) {
+      const b = players[j];
+      if (b.redCard) continue;
+      const dx = b.pos.x - a.pos.x;
+      const dz = b.pos.z - a.pos.z;
+      const distSq = dx * dx + dz * dz;
+      const minSep = a.team === b.team ? 1.28 : 1.04;
+      if (distSq < minSep * minSep) {
+        const dist = Math.sqrt(distSq);
+        const nx = dist > 0.001 ? dx / dist : (i % 2 === 0 ? 1 : -1);
+        const nz = dist > 0.001 ? dz / dist : 0;
+        const overlap = minSep - dist;
+        const push = overlap * 0.52;
+
+        a.pos.x = THREE.MathUtils.clamp(a.pos.x - nx * push, -HALF_W - 2.5, HALF_W + 2.5);
+        a.pos.z = THREE.MathUtils.clamp(a.pos.z - nz * push, -HALF_L - 2.5, HALF_L + 2.5);
+        b.pos.x = THREE.MathUtils.clamp(b.pos.x + nx * push, -HALF_W - 2.5, HALF_W + 2.5);
+        b.pos.z = THREE.MathUtils.clamp(b.pos.z + nz * push, -HALF_L - 2.5, HALF_L + 2.5);
+
+        // Dampen relative velocity pushing straight into one another so they slide cleanly
+        const rvx = b.vel.x - a.vel.x;
+        const rvz = b.vel.z - a.vel.z;
+        const relAlongNormal = rvx * nx + rvz * nz;
+        if (relAlongNormal < 0) {
+          const impulse = relAlongNormal * 0.45;
+          a.vel.x += nx * impulse;
+          a.vel.z += nz * impulse;
+          b.vel.x -= nx * impulse;
+          b.vel.z -= nz * impulse;
+        }
+      }
+    }
+  }
 
   return actions;
 }
