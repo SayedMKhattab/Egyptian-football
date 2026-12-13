@@ -11,8 +11,8 @@ import {
   Film,
   Volume2,
   VolumeX,
-  Repeat,
-  Radio,
+  ChevronDown,
+  Zap,
 } from 'lucide-react';
 import type {
   CameraMode,
@@ -184,17 +184,30 @@ export const MatchCanvas3D: React.FC<MatchCanvas3DProps> = ({
   const [activeTactics, setActiveTactics] = useState<TacticalStyle>(homeTeam.tactics);
   const activeTacticsRef = useRef<TacticalStyle>(homeTeam.tactics);
   activeTacticsRef.current = activeTactics;
+  const [tacticsMenuOpen, setTacticsMenuOpen] = useState(false);
 
   const [activePlayerInfo, setActivePlayerInfo] = useState<{
     number: number;
     name: string;
     position: string;
     autoPilot: boolean;
+    idleRemainSec: number;
   }>({
     number: homeTeam.players[9]?.number ?? 9,
     name: homeTeam.players[9]?.name ?? 'Striker',
     position: homeTeam.players[9]?.position ?? 'ST',
     autoPilot: false,
+    idleRemainSec: 3,
+  });
+
+  const [awayActiveInfo, setAwayActiveInfo] = useState<{
+    number: number;
+    name: string;
+    position: string;
+  }>({
+    number: awayTeam.players[9]?.number ?? 9,
+    name: awayTeam.players[9]?.name ?? 'Opponent',
+    position: awayTeam.players[9]?.position ?? 'ST',
   });
 
   // Match engine action trigger ref
@@ -203,11 +216,13 @@ export const MatchCanvas3D: React.FC<MatchCanvas3DProps> = ({
     startSecondHalf: () => void;
     triggerReplay: () => void;
     switchPlayer: (targetIdx?: number) => void;
+    cancelAutoPilot: () => void;
   }>({
     restart: () => {},
     startSecondHalf: () => {},
     triggerReplay: () => {},
     switchPlayer: () => {},
+    cancelAutoPilot: () => {},
   });
 
   const lang = settings.language.code;
@@ -413,12 +428,11 @@ export const MatchCanvas3D: React.FC<MatchCanvas3DProps> = ({
         setPaused((p) => !p);
         return;
       }
-      // Live tactical signal hotkeys 1-5
-      if (e.code === 'Digit1') { setActiveTactics('HighPress'); pushBanner('SIGNAL: HIGH PRESS'); return; }
-      if (e.code === 'Digit2') { setActiveTactics('Possession'); pushBanner('SIGNAL: POSSESSION'); return; }
-      if (e.code === 'Digit3') { setActiveTactics('Counterattack'); pushBanner('SIGNAL: COUNTER'); return; }
-      if (e.code === 'Digit4') { setActiveTactics('WideAttack'); pushBanner('SIGNAL: WIDE ATTACK'); return; }
-      if (e.code === 'Digit5') { setActiveTactics('LowBlock'); pushBanner('SIGNAL: LOW BLOCK'); return; }
+      // Live tactical signal hotkeys 1-4
+      if (e.code === 'Digit1') { setActiveTactics('HighPress'); pushBanner(isRtl ? 'هجوم' : 'ATTACK'); return; }
+      if (e.code === 'Digit2') { setActiveTactics('Counterattack'); pushBanner(isRtl ? 'المرتدة' : 'COUNTER'); return; }
+      if (e.code === 'Digit3') { setActiveTactics('Possession'); pushBanner(isRtl ? 'استحواذ' : 'POSSESSION'); return; }
+      if (e.code === 'Digit4') { setActiveTactics('LowBlock'); pushBanner(isRtl ? 'دفاع' : 'DEFENSE'); return; }
 
       idleSeconds = 0;
       isAutoPilot = false;
@@ -544,6 +558,13 @@ export const MatchCanvas3D: React.FC<MatchCanvas3DProps> = ({
           switchClosestPlayer('home');
         }
       },
+      cancelAutoPilot: () => {
+        idleSeconds = 0;
+        if (isAutoPilot) {
+          isAutoPilot = false;
+          setActivePlayerInfo((prev) => ({ ...prev, autoPilot: false, idleRemainSec: 3 }));
+        }
+      },
     };
 
     audioEngine.playWhistle('kickoff');
@@ -566,6 +587,7 @@ export const MatchCanvas3D: React.FC<MatchCanvas3DProps> = ({
     const _worldUp = new THREE.Vector3(0, 1, 0);
     const _dummyObj = new THREE.Object3D();
     let doublePressPlayerIdx: number | null = null;
+    let currentAwayActiveIdx = controlledAwayIdx ?? 9;
 
     let lastTime = performance.now();
     let uiSyncAccum = 0;
@@ -677,8 +699,9 @@ export const MatchCanvas3D: React.FC<MatchCanvas3DProps> = ({
         const isDoublePressing = touch.doublePress || kbDoublePress;
 
         const hasUserInput =
-          Math.abs(screenX) > 0.05 ||
-          Math.abs(screenY) > 0.05 ||
+          joystickOriginRef.current !== null ||
+          Math.abs(screenX) > 0.03 ||
+          Math.abs(screenY) > 0.03 ||
           passTriggered ||
           throughTriggered ||
           shootTriggered ||
@@ -789,6 +812,10 @@ export const MatchCanvas3D: React.FC<MatchCanvas3DProps> = ({
           );
 
           doublePressPlayerIdx = aiActions.doublePressPlayerIdx;
+          currentAwayActiveIdx = aiActions.awayActivePlayerIdx;
+          if (isAutoPilot && aiActions.homeActivePlayerIdx >= 0) {
+            controlledHomeIdx = aiActions.homeActivePlayerIdx;
+          }
           if (aiActions.homeHasPossession !== homeHasPossessionRef.current) {
             homeHasPossessionRef.current = aiActions.homeHasPossession;
             setHomeHasPossession(aiActions.homeHasPossession);
@@ -1063,35 +1090,44 @@ export const MatchCanvas3D: React.FC<MatchCanvas3DProps> = ({
             name: ctrlP.data.name,
             position: ctrlP.data.position,
             autoPilot: isAutoPilot,
+            idleRemainSec: Math.max(0, Math.ceil(3.0 - idleSeconds)),
+          });
+        }
+        const awayCtrlP = allPlayers.find((p) => p.team === 'away' && p.index === currentAwayActiveIdx);
+        if (awayCtrlP) {
+          setAwayActiveInfo({
+            number: awayCtrlP.data.number,
+            name: awayCtrlP.data.name,
+            position: awayCtrlP.data.position,
           });
         }
       }
 
-      // Draw real-time Bottom-Center Tactical Radar (all 22 players + ball)
+      // Draw real-time Bottom-Center Compact Translucent Pitch Radar (all 22 players + ball)
       const radarCanvas = radarCanvasRef.current;
       if (radarCanvas && !pausedRef.current && phaseRef.current !== 'HalfTime' && phaseRef.current !== 'FullTime' && phaseRef.current !== 'PenaltyShootout') {
         const ctx = radarCanvas.getContext('2d');
         if (ctx) {
           const W = radarCanvas.width;
           const H = radarCanvas.height;
-          const padX = 16;
-          const padY = 12;
+          const padX = 14;
+          const padY = 10;
           const pitchW = W - padX * 2;
           const pitchH = H - padY * 2;
 
           ctx.clearRect(0, 0, W, H);
 
-          // Pitch turf stripes
+          // Semi-transparent pitch turf stripes so gameplay remains visible behind radar edges
           const stripes = 8;
           const sw = pitchW / stripes;
           for (let i = 0; i < stripes; i++) {
-            ctx.fillStyle = i % 2 === 0 ? 'rgba(10, 42, 26, 0.84)' : 'rgba(14, 54, 34, 0.84)';
+            ctx.fillStyle = i % 2 === 0 ? 'rgba(8, 36, 22, 0.46)' : 'rgba(12, 48, 30, 0.46)';
             ctx.fillRect(padX + i * sw, padY, sw + 0.5, pitchH);
           }
 
           // Pitch boundary & markings
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
-          ctx.lineWidth = 1.6;
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.52)';
+          ctx.lineWidth = 1.8;
           ctx.strokeRect(padX, padY, pitchW, pitchH);
 
           // Halfway line & center circle
@@ -1140,8 +1176,8 @@ export const MatchCanvas3D: React.FC<MatchCanvas3DProps> = ({
               ? awayKit.secondary
               : awayKit.primary;
 
-          // Draw non-controlled players first (away then home), then controlled player on top
-          const drawPlayerDot = (p: SimPlayer, isCtrl: boolean) => {
+          // Draw non-controlled players first (away then home), then controlled players on top
+          const drawPlayerDot = (p: SimPlayer, isHomeCtrl: boolean, isAwayCtrl: boolean) => {
             if (p.redCard) return;
             const rx = toRadarX(p.pos.z);
             const ry = toRadarY(p.pos.x);
@@ -1154,29 +1190,36 @@ export const MatchCanvas3D: React.FC<MatchCanvas3DProps> = ({
               ? homeColor
               : awayColor;
 
-            if (isCtrl) {
-              // Controlled player golden halo + facing arrow
+            if (isHomeCtrl) {
+              // My controlled player golden halo + facing arrow
               ctx.strokeStyle = '#fbbf24';
-              ctx.lineWidth = 2.6;
+              ctx.lineWidth = 2.8;
               ctx.beginPath();
-              ctx.arc(rx, ry, 10.5, 0, Math.PI * 2);
+              ctx.arc(rx, ry, 11.5, 0, Math.PI * 2);
               ctx.stroke();
 
               const dirX = Math.cos(p.rotY);
               const dirY = -Math.sin(p.rotY);
               ctx.fillStyle = '#fbbf24';
               ctx.beginPath();
-              ctx.moveTo(rx + dirX * 14, ry + dirY * 14);
-              ctx.lineTo(rx + dirX * 8 - dirY * 4, ry + dirY * 8 + dirX * 4);
-              ctx.lineTo(rx + dirX * 8 + dirY * 4, ry + dirY * 8 - dirX * 4);
+              ctx.moveTo(rx + dirX * 15, ry + dirY * 15);
+              ctx.lineTo(rx + dirX * 9 - dirY * 4.5, ry + dirY * 9 + dirX * 4.5);
+              ctx.lineTo(rx + dirX * 9 + dirY * 4.5, ry + dirY * 9 - dirX * 4.5);
               ctx.closePath();
               ctx.fill();
+            } else if (isAwayCtrl) {
+              // Opponent active player ring
+              ctx.strokeStyle = '#fb7185';
+              ctx.lineWidth = 2.6;
+              ctx.beginPath();
+              ctx.arc(rx, ry, 10.5, 0, Math.PI * 2);
+              ctx.stroke();
             } else if (p.team === 'home' && doublePressPlayerIdx !== null && p.index === doublePressPlayerIdx) {
               // Second defender 2-man pressing halo
               ctx.strokeStyle = '#38bdf8';
               ctx.lineWidth = 2.4;
               ctx.beginPath();
-              ctx.arc(rx, ry, 10, 0, Math.PI * 2);
+              ctx.arc(rx, ry, 10.5, 0, Math.PI * 2);
               ctx.stroke();
             }
 
@@ -1185,46 +1228,46 @@ export const MatchCanvas3D: React.FC<MatchCanvas3DProps> = ({
             ctx.lineWidth = 2;
             ctx.beginPath();
             if (isGk) {
-              ctx.rect(rx - 5.5, ry - 5.5, 11, 11);
+              ctx.rect(rx - 6, ry - 6, 12, 12);
             } else {
-              ctx.arc(rx, ry, isCtrl ? 7 : 5.8, 0, Math.PI * 2);
+              ctx.arc(rx, ry, isHomeCtrl || isAwayCtrl ? 7.4 : 6.2, 0, Math.PI * 2);
             }
             ctx.fill();
             ctx.stroke();
           };
 
           allPlayers.forEach((p) => {
-            const isCtrl =
-              (p.team === 'home' && p.index === controlledHomeIdx) ||
-              (p.team === 'away' && p.index === controlledAwayIdx);
-            if (!isCtrl && p.team === 'away') drawPlayerDot(p, false);
+            const isHomeCtrl = p.team === 'home' && p.index === controlledHomeIdx;
+            const isAwayCtrl = p.team === 'away' && p.index === currentAwayActiveIdx;
+            if (!isHomeCtrl && !isAwayCtrl && p.team === 'away') drawPlayerDot(p, false, false);
           });
           allPlayers.forEach((p) => {
-            const isCtrl =
-              (p.team === 'home' && p.index === controlledHomeIdx) ||
-              (p.team === 'away' && p.index === controlledAwayIdx);
-            if (!isCtrl && p.team === 'home') drawPlayerDot(p, false);
+            const isHomeCtrl = p.team === 'home' && p.index === controlledHomeIdx;
+            const isAwayCtrl = p.team === 'away' && p.index === currentAwayActiveIdx;
+            if (!isHomeCtrl && !isAwayCtrl && p.team === 'home') drawPlayerDot(p, false, false);
           });
           allPlayers.forEach((p) => {
-            const isCtrl =
-              (p.team === 'home' && p.index === controlledHomeIdx) ||
-              (p.team === 'away' && p.index === controlledAwayIdx);
-            if (isCtrl) drawPlayerDot(p, true);
+            const isAwayCtrl = p.team === 'away' && p.index === currentAwayActiveIdx;
+            if (isAwayCtrl) drawPlayerDot(p, false, true);
+          });
+          allPlayers.forEach((p) => {
+            const isHomeCtrl = p.team === 'home' && p.index === controlledHomeIdx;
+            if (isHomeCtrl) drawPlayerDot(p, true, false);
           });
 
           // Draw football with bright contrast glow
           const bx = toRadarX(ball.pos.z);
           const by = toRadarY(ball.pos.x);
-          ctx.fillStyle = 'rgba(251, 191, 36, 0.4)';
+          ctx.fillStyle = 'rgba(251, 191, 36, 0.45)';
           ctx.beginPath();
-          ctx.arc(bx, by, 7.5, 0, Math.PI * 2);
+          ctx.arc(bx, by, 8.5, 0, Math.PI * 2);
           ctx.fill();
 
           ctx.fillStyle = '#ffffff';
           ctx.strokeStyle = '#020617';
           ctx.lineWidth = 2;
           ctx.beginPath();
-          ctx.arc(bx, by, 4.5, 0, Math.PI * 2);
+          ctx.arc(bx, by, 5, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
         }
@@ -1264,6 +1307,7 @@ export const MatchCanvas3D: React.FC<MatchCanvas3DProps> = ({
   const handleJoystickPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
+    engineActionsRef.current.cancelAutoPilot();
     const rect = e.currentTarget.getBoundingClientRect();
     joystickOriginRef.current = {
       id: e.pointerId,
@@ -1275,7 +1319,8 @@ export const MatchCanvas3D: React.FC<MatchCanvas3DProps> = ({
   const handleJoystickPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const origin = joystickOriginRef.current;
     if (!origin || e.pointerId !== origin.id) return;
-    const maxR = 44 * settings.controls.joystickSize;
+    engineActionsRef.current.cancelAutoPilot();
+    const maxR = 29 * settings.controls.joystickSize;
     const dx = e.clientX - origin.cx;
     const dy = e.clientY - origin.cy;
     const dist = Math.hypot(dx, dy);
@@ -1345,74 +1390,127 @@ export const MatchCanvas3D: React.FC<MatchCanvas3DProps> = ({
         </div>
       )}
 
-      {/* Top Broadcast Scoreboard & Match Controls */}
-      <div className="pointer-events-none absolute top-4 inset-x-4 z-20 flex items-start justify-between gap-4">
-        <div className="pointer-events-auto flex items-center bg-[#0c111a]/92 border border-white/10 rounded-lg overflow-hidden shadow-lg">
-          <div className="flex items-center px-2.5 py-1.5 border-e border-white/10 bg-slate-950/60">
-            <img
-              src="/assets/branding/egyptian_football_crest.png"
-              alt="Logo"
-              className="w-6 h-6 object-contain"
-            />
+      {/* Top Broadcast Scoreboard, Tiny Tactic Button Next to Clock & Match Controls */}
+      <div className="pointer-events-none absolute top-2.5 inset-x-3 z-20 flex items-start justify-between gap-2">
+        <div className="pointer-events-auto relative flex items-center gap-1.5">
+          <div className="flex items-center bg-[#0c111a]/88 border border-white/10 rounded-lg overflow-hidden shadow-lg">
+            <div className="flex items-center px-2 py-1 border-e border-white/10 bg-slate-950/60">
+              <img
+                src="/assets/branding/egyptian_football_crest.png"
+                alt="Logo"
+                className="w-5 h-5 object-contain"
+              />
+            </div>
+            <div className="flex items-center gap-1.5 px-2.5 py-1 border-e border-white/10">
+              <span
+                className="w-2 h-4 rounded-sm"
+                style={{ backgroundColor: homeTeam.kits[config.homeKitSlot].primary }}
+              />
+              <span className="font-display text-sm sm:text-base font-bold tracking-wide text-white">
+                {homeTeam.shortName}
+              </span>
+            </div>
+            <div className="px-2.5 py-1 bg-emerald-500/15 font-mono-tabular text-base sm:text-lg font-bold text-white">
+              {stats.homeGoals} - {stats.awayGoals}
+            </div>
+            <div className="flex items-center gap-1.5 px-2.5 py-1 border-s border-white/10">
+              <span className="font-display text-sm sm:text-base font-bold tracking-wide text-white">
+                {awayTeam.shortName}
+              </span>
+              <span
+                className="w-2 h-4 rounded-sm"
+                style={{ backgroundColor: awayTeam.kits[config.awayKitSlot].primary }}
+              />
+            </div>
+            <div className="px-2.5 py-1.5 bg-slate-900/90 border-s border-white/10 font-mono-tabular text-xs font-semibold text-emerald-400">
+              {phase === 'PenaltyShootout' ? 'PEN' : displayClock}
+            </div>
           </div>
-          <div className="flex items-center gap-2 px-3 py-2 border-e border-white/10">
-            <span
-              className="w-2.5 h-5 rounded-sm"
-              style={{ backgroundColor: homeTeam.kits[config.homeKitSlot].primary }}
-            />
-            <span className="font-display text-lg font-bold tracking-wide text-white">
-              {homeTeam.shortName}
-            </span>
-          </div>
-          <div className="px-3 py-1.5 bg-emerald-500/15 font-mono-tabular text-xl font-bold text-white">
-            {stats.homeGoals} - {stats.awayGoals}
-          </div>
-          <div className="flex items-center gap-2 px-3 py-2 border-s border-white/10">
-            <span className="font-display text-lg font-bold tracking-wide text-white">
-              {awayTeam.shortName}
-            </span>
-            <span
-              className="w-2.5 h-5 rounded-sm"
-              style={{ backgroundColor: awayTeam.kits[config.awayKitSlot].primary }}
-            />
-          </div>
-          <div className="px-3 py-2 bg-slate-900/90 border-s border-white/10 font-mono-tabular text-sm font-semibold text-emerald-400">
-            {phase === 'PenaltyShootout' ? 'PEN' : displayClock}
-          </div>
+
+          {/* Very Compact Tactical System Button Next to Clock */}
+          {!paused && phase !== 'HalfTime' && phase !== 'FullTime' && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setTacticsMenuOpen((o) => !o)}
+                className="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[#0c111a]/88 border border-emerald-400/35 text-[11px] font-bold text-emerald-300 hover:bg-slate-800 shadow-lg whitespace-nowrap"
+              >
+                <span>
+                  {activeTactics === 'HighPress'
+                    ? isRtl ? 'هجوم' : 'Attack'
+                    : activeTactics === 'Counterattack'
+                    ? isRtl ? 'المرتدة' : 'Counter'
+                    : activeTactics === 'LowBlock' || activeTactics === 'Defensive'
+                    ? isRtl ? 'دفاع' : 'Defense'
+                    : isRtl ? 'استحواذ' : 'Possess'}
+                </span>
+                <ChevronDown className={`w-3 h-3 transition-transform ${tacticsMenuOpen ? 'rotate-180' : ''}`} />
+              </button>
+
+              {tacticsMenuOpen && (
+                <div className="absolute top-full mt-1 start-0 z-30 min-w-[116px] bg-[#0c111a]/95 border border-white/15 rounded-lg p-1 shadow-2xl flex flex-col gap-0.5">
+                  {(
+                    [
+                      ['HighPress', isRtl ? 'هجوم' : 'Attack'],
+                      ['Counterattack', isRtl ? 'المرتدة' : 'Counter'],
+                      ['Possession', isRtl ? 'استحواذ' : 'Possession'],
+                      ['LowBlock', isRtl ? 'دفاع' : 'Defense'],
+                    ] as const
+                  ).map(([tactic, label]) => (
+                    <button
+                      key={tactic}
+                      type="button"
+                      onClick={() => {
+                        setActiveTactics(tactic);
+                        setTacticsMenuOpen(false);
+                      }}
+                      className={`text-start px-2.5 py-1.5 rounded text-xs font-bold whitespace-nowrap transition-colors ${
+                        activeTactics === tactic
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'text-slate-200 hover:bg-slate-800'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
-        {/* Top-Right Quick Actions */}
-        <div className="pointer-events-auto flex items-center gap-2">
+        {/* Top Quick Actions */}
+        <div className="pointer-events-auto flex items-center gap-1.5">
           <button
             onClick={() => {
               const nextIdx = (CAMERA_MODES.indexOf(cameraMode) + 1) % CAMERA_MODES.length;
               setCameraMode(CAMERA_MODES[nextIdx]);
             }}
             title={copy.hud.camera}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#0c111a]/90 border border-white/10 text-xs font-medium text-slate-200 hover:bg-slate-800 whitespace-nowrap"
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#0c111a]/85 border border-white/10 text-[11px] font-medium text-slate-200 hover:bg-slate-800 whitespace-nowrap"
           >
             <Camera className="w-3.5 h-3.5 text-emerald-400" />
-            <span>{cameraMode}</span>
+            <span className="hidden sm:inline">{cameraMode}</span>
           </button>
           <button
             onClick={() => engineActionsRef.current.triggerReplay()}
             title={copy.hud.replay}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#0c111a]/90 border border-white/10 text-xs font-medium text-slate-200 hover:bg-slate-800 whitespace-nowrap"
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#0c111a]/85 border border-white/10 text-[11px] font-medium text-slate-200 hover:bg-slate-800 whitespace-nowrap"
           >
             <Film className="w-3.5 h-3.5 text-amber-400" />
-            <span>{copy.hud.replay}</span>
+            <span className="hidden sm:inline">{copy.hud.replay}</span>
           </button>
           <button
             onClick={toggleMuteQuick}
             aria-label="Toggle Sound"
-            className="p-2 rounded-lg bg-[#0c111a]/90 border border-white/10 text-slate-200 hover:bg-slate-800"
+            className="p-1.5 rounded-lg bg-[#0c111a]/85 border border-white/10 text-slate-200 hover:bg-slate-800"
           >
             {mutedQuick ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4" />}
           </button>
           <button
             onClick={() => setPaused((p) => !p)}
             aria-label="Pause Match"
-            className="p-2 rounded-lg bg-[#0c111a]/90 border border-white/10 text-slate-200 hover:bg-slate-800"
+            className="p-1.5 rounded-lg bg-[#0c111a]/85 border border-white/10 text-slate-200 hover:bg-slate-800"
           >
             <Pause className="w-4 h-4" />
           </button>
@@ -1421,15 +1519,15 @@ export const MatchCanvas3D: React.FC<MatchCanvas3DProps> = ({
 
       {/* Live Commentary & Subtitles Bar */}
       {settings.accessibility.subtitles && (
-        <div className="pointer-events-none absolute top-16 end-4 z-20 px-4 py-1.5 rounded-md bg-[#0c111a]/82 border border-white/10 text-xs text-slate-200 max-w-sm truncate">
+        <div className="pointer-events-none absolute top-12 end-3 z-20 px-3 py-1 rounded-md bg-[#0c111a]/75 border border-white/10 text-[11px] text-slate-200 max-w-xs truncate">
           {commentaryLine}
         </div>
       )}
 
       {/* Event / Goal Banner */}
       {bannerText && (
-        <div className="pointer-events-none absolute top-28 left-1/2 -translate-x-1/2 z-30 px-8 py-3 rounded-lg bg-emerald-600/95 border border-emerald-300/40 shadow-2xl">
-          <p className="font-display text-3xl font-extrabold tracking-wider text-white uppercase">
+        <div className="pointer-events-none absolute top-24 left-1/2 -translate-x-1/2 z-30 px-7 py-2.5 rounded-lg bg-emerald-600/95 border border-emerald-300/40 shadow-2xl">
+          <p className="font-display text-2xl sm:text-3xl font-extrabold tracking-wider text-white uppercase">
             {bannerText}
           </p>
         </div>
@@ -1481,136 +1579,123 @@ export const MatchCanvas3D: React.FC<MatchCanvas3DProps> = ({
 
       {/* Shot Power Meter */}
       {shotPowerUi > 0 && (
-        <div className="pointer-events-none absolute bottom-40 left-1/2 -translate-x-1/2 z-20 w-48 bg-slate-950/90 border border-white/15 rounded-full p-1">
+        <div className="pointer-events-none absolute bottom-32 left-1/2 -translate-x-1/2 z-20 w-40 bg-slate-950/85 border border-white/15 rounded-full p-0.5">
           <div
-            className="h-2 rounded-full bg-gradient-to-r from-emerald-400 via-amber-400 to-rose-500"
+            className="h-1.5 rounded-full bg-gradient-to-r from-emerald-400 via-amber-400 to-rose-500"
             style={{ width: `${shotPowerUi}%` }}
           />
         </div>
       )}
 
-      {/* Manual Player Switch & Live Tactical Signals Bar */}
-      {!paused && phase !== 'HalfTime' && phase !== 'FullTime' && (
-        <div className="pointer-events-auto absolute top-16 start-4 z-20 flex flex-col gap-2">
-          <div className="flex items-center gap-2 bg-[#0c111a]/92 border border-white/10 rounded-lg px-3 py-1.5 text-xs">
-            <span className="font-mono-tabular font-bold text-emerald-400">
-              #{activePlayerInfo.number}
-            </span>
-            <span className="font-semibold text-white">{activePlayerInfo.name}</span>
-            <span className="text-slate-400">({activePlayerInfo.position})</span>
-            <span className="text-slate-500">·</span>
-            <span className={activePlayerInfo.autoPilot ? 'text-amber-400 font-semibold' : 'text-emerald-400 font-semibold'}>
-              {activePlayerInfo.autoPilot
-                ? isRtl ? 'تلقائي (3ث)' : 'AUTO (3s idle)'
-                : isRtl ? 'يدوي' : 'MANUAL'}
-            </span>
-            {!homeHasPossession && (
-              <button
-                onClick={() => engineActionsRef.current.switchPlayer()}
-                className="ms-2 flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-500 text-slate-950 font-bold text-[11px] hover:bg-emerald-400"
-              >
-                <Repeat className="w-3 h-3" />
-                <span>{isRtl ? 'تبديل (C)' : 'Switch (C)'}</span>
-              </button>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1 bg-[#0c111a]/92 border border-white/10 rounded-lg p-1 text-[11px]">
-            <Radio className="w-3.5 h-3.5 text-sky-400 mx-1.5 shrink-0" />
-            {(
-              [
-                ['HighPress', isRtl ? '1: ضغط' : '1: Press'],
-                ['Possession', isRtl ? '2: استحواذ' : '2: Possess'],
-                ['Counterattack', isRtl ? '3: مرتدة' : '3: Counter'],
-                ['WideAttack', isRtl ? '4: أطراف' : '4: Wide'],
-                ['LowBlock', isRtl ? '5: دفاع' : '5: Defend'],
-              ] as const
-            ).map(([tactic, label]) => (
-              <button
-                key={tactic}
-                onClick={() => setActiveTactics(tactic)}
-                className={`px-2 py-1 rounded font-medium whitespace-nowrap transition-colors ${
-                  activeTactics === tactic
-                    ? 'bg-emerald-500 text-slate-950 font-bold'
-                    : 'text-slate-300 hover:bg-slate-800'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Bottom-Center Live Tactical Pitch Radar (All 22 Players + Ball) */}
+      {/* Bottom-Center Compact Translucent Radar + My Player & Opponent Active Player Names Underneath */}
       {!paused && phase !== 'HalfTime' && phase !== 'FullTime' && phase !== 'PenaltyShootout' && (
-        <div className="pointer-events-none absolute bottom-2.5 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center">
-          <div className="bg-[#060d0a]/78 backdrop-blur-sm border border-white/20 rounded-xl p-1 shadow-2xl">
+        <div className="pointer-events-none absolute bottom-1.5 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1">
+          <div className="bg-[#060d0a]/42 backdrop-blur-[2px] border border-white/15 rounded-lg p-0.5 shadow-lg">
             <canvas
               ref={radarCanvasRef}
               width={440}
-              height={272}
-              className="block w-[196px] sm:w-[236px] h-[122px] sm:h-[146px] rounded-lg"
+              height={260}
+              className="block w-[132px] sm:w-[160px] h-[76px] sm:h-[92px] rounded-md"
             />
+          </div>
+
+          {/* Controlled Player Names (Mine & Opponent) Below Minimap */}
+          <div className="flex items-center justify-center gap-2 text-[10px] sm:text-[11px] font-bold">
+            <div className="flex items-center gap-1 px-2 py-0.5 rounded bg-[#0c111a]/75 border border-white/15 text-white whitespace-nowrap max-w-[125px] truncate">
+              <span
+                className="w-2 h-2 rounded-full shrink-0 border border-white/60"
+                style={{ backgroundColor: homeTeam.kits[config.homeKitSlot].primary }}
+              />
+              <span className="text-amber-300 font-mono-tabular">#{activePlayerInfo.number}</span>
+              <span className="truncate">{activePlayerInfo.name}</span>
+            </div>
+            <div className="flex items-center gap-1 px-2 py-0.5 rounded bg-[#0c111a]/75 border border-white/15 text-slate-200 whitespace-nowrap max-w-[125px] truncate">
+              <span
+                className="w-2 h-2 rounded-full shrink-0 border border-white/60"
+                style={{ backgroundColor: awayTeam.kits[config.awayKitSlot].primary }}
+              />
+              <span className="text-rose-300 font-mono-tabular">#{awayActiveInfo.number}</span>
+              <span className="truncate">{awayActiveInfo.name}</span>
+            </div>
           </div>
         </div>
       )}
 
       {/* Bottom Desktop Keyboard Hint Strip (positioned to avoid radar overlap) */}
       {!settings.controls.showOnScreenTouch && !paused && phase !== 'HalfTime' && phase !== 'FullTime' && (
-        <div className="pointer-events-none hidden lg:flex absolute bottom-3 end-4 z-20 items-center gap-3 px-3.5 py-1.5 rounded-lg bg-[#0c111a]/82 border border-white/10 text-[11px] text-slate-300 whitespace-nowrap">
+        <div className="pointer-events-none hidden lg:flex absolute bottom-2 end-3 z-20 items-center gap-2 px-3 py-1 rounded-lg bg-[#0c111a]/75 border border-white/10 text-[10px] text-slate-300 whitespace-nowrap">
           <span>{copy.hud.hints}</span>
         </div>
       )}
 
-      {/* Context-Aware Mobile On-Screen Touch Controls (Attack vs Defense) */}
+      {/* Compact, Translucent Context-Aware Touch Controls (Attack vs Defense) */}
       {settings.controls.showOnScreenTouch && !paused && phase !== 'HalfTime' && phase !== 'FullTime' && (
         <div className="absolute inset-0 pointer-events-none z-20 touch-none-select">
-          {/* Smooth 360° Pointer-Captured Virtual Analog Joystick */}
-          <div
-            onPointerDown={handleJoystickPointerDown}
-            onPointerMove={handleJoystickPointerMove}
-            onPointerUp={handleJoystickPointerEnd}
-            onPointerCancel={handleJoystickPointerEnd}
-            style={{
-              width: `${116 * settings.controls.joystickSize}px`,
-              height: `${116 * settings.controls.joystickSize}px`,
-              opacity: settings.controls.buttonOpacity,
-              touchAction: 'none',
-            }}
-            className="pointer-events-auto absolute bottom-7 left-7 rounded-full border-2 border-white/30 bg-slate-950/55 flex items-center justify-center shadow-inner"
-          >
+          {/* Compact 360° Analog Joystick with Attached 3s Idle Auto-Play Badge */}
+          <div className="absolute bottom-3.5 left-4 flex flex-col items-center">
             <div
-              style={{ transform: `translate(${joystickKnob.x}px, ${joystickKnob.y}px)` }}
-              className="w-12 h-12 rounded-full bg-emerald-400/85 border-2 border-white/70 shadow-lg pointer-events-none"
-            />
+              className={`pointer-events-none mb-1 flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold border backdrop-blur-xs ${
+                activePlayerInfo.autoPilot
+                  ? 'bg-amber-500/80 border-amber-300 text-slate-950'
+                  : 'bg-[#0c111a]/55 border-white/15 text-slate-300'
+              }`}
+            >
+              <Zap className="w-2.5 h-2.5" />
+              <span>
+                {activePlayerInfo.autoPilot
+                  ? isRtl ? 'تلقائي نشط' : 'AUTO ON'
+                  : isRtl
+                  ? `يدوي (${activePlayerInfo.idleRemainSec}ث)`
+                  : `MANUAL (${activePlayerInfo.idleRemainSec}s)`}
+              </span>
+            </div>
+
+            <div
+              onPointerDown={handleJoystickPointerDown}
+              onPointerMove={handleJoystickPointerMove}
+              onPointerUp={handleJoystickPointerEnd}
+              onPointerCancel={handleJoystickPointerEnd}
+              style={{
+                width: `${82 * settings.controls.joystickSize}px`,
+                height: `${82 * settings.controls.joystickSize}px`,
+                opacity: Math.min(0.75, settings.controls.buttonOpacity * 0.85),
+                touchAction: 'none',
+              }}
+              className="pointer-events-auto rounded-full border border-white/30 bg-slate-950/28 backdrop-blur-[1px] flex items-center justify-center shadow-inner"
+            >
+              <div
+                style={{ transform: `translate(${joystickKnob.x}px, ${joystickKnob.y}px)` }}
+                className="w-8 h-8 rounded-full bg-emerald-400/55 border border-white/65 shadow pointer-events-none"
+              />
+            </div>
           </div>
 
-          {/* Right Context-Aware Action Buttons:
+          {/* Compact Translucent Right Context-Aware Action Buttons:
               - With Ball: PASS / THRU / SHOOT / SPRINT
-              - Without Ball: SWITCH (in Pass slot) / PRESS x2 (in Thru slot) / TACKLE (in Shoot slot) / SPRINT */}
+              - Without Ball: SWITCH (Pass slot) / PRESS x2 (Thru slot) / TACKLE (Shoot slot) / SPRINT */}
           {(homeHasPossession
             ? ([
-                { key: 'shoot', label: isRtl ? 'تسديد' : 'SHOOT', color: 'bg-rose-500/85', action: () => { touchStateRef.current.shoot = true; } },
-                { key: 'pass', label: isRtl ? 'تمرير' : 'PASS', color: 'bg-emerald-500/85', action: () => { touchStateRef.current.pass = true; } },
-                { key: 'through', label: isRtl ? 'بينية' : 'THRU', color: 'bg-sky-500/85', action: () => { touchStateRef.current.through = true; } },
-                { key: 'sprint', label: isRtl ? 'جري' : 'RUN', color: 'bg-amber-500/85', holdType: 'sprint' as const },
+                { key: 'shoot', label: isRtl ? 'تسديد' : 'SHOOT', color: 'bg-rose-500/45', action: () => { touchStateRef.current.shoot = true; } },
+                { key: 'pass', label: isRtl ? 'تمرير' : 'PASS', color: 'bg-emerald-500/45', action: () => { touchStateRef.current.pass = true; } },
+                { key: 'through', label: isRtl ? 'بينية' : 'THRU', color: 'bg-sky-500/45', action: () => { touchStateRef.current.through = true; } },
+                { key: 'sprint', label: isRtl ? 'جري' : 'RUN', color: 'bg-amber-500/45', holdType: 'sprint' as const },
               ] as const)
             : ([
-                { key: 'shoot', label: isRtl ? 'قطع' : 'TACKLE', color: 'bg-orange-500/85', action: () => { touchStateRef.current.tackle = true; } },
-                { key: 'pass', label: isRtl ? 'تبديل' : 'SWITCH', color: 'bg-emerald-500/85', action: () => { touchStateRef.current.switchPlayer = true; } },
-                { key: 'through', label: isRtl ? 'ضغط ×2' : 'PRESS ×2', color: 'bg-sky-500/85', holdType: 'doublePress' as const },
-                { key: 'sprint', label: isRtl ? 'جري' : 'RUN', color: 'bg-amber-500/85', holdType: 'sprint' as const },
+                { key: 'shoot', label: isRtl ? 'قطع' : 'TACKLE', color: 'bg-orange-500/45', action: () => { touchStateRef.current.tackle = true; } },
+                { key: 'pass', label: isRtl ? 'تبديل' : 'SWITCH', color: 'bg-emerald-500/45', action: () => { touchStateRef.current.switchPlayer = true; } },
+                { key: 'through', label: isRtl ? 'ضغط ×2' : 'PRESS ×2', color: 'bg-sky-500/45', holdType: 'doublePress' as const },
+                { key: 'sprint', label: isRtl ? 'جري' : 'RUN', color: 'bg-amber-500/45', holdType: 'sprint' as const },
               ] as const)
           ).map((btn) => {
             const rect = settings.controls.buttons[btn.key];
-            const size = 56 * settings.controls.buttonSize * (rect?.scale || 1);
+            const size = 41 * settings.controls.buttonSize * (rect?.scale || 1);
             return (
               <button
                 key={`${homeHasPossession ? 'att' : 'def'}-${btn.key}`}
                 type="button"
                 onPointerDown={(e) => {
                   e.preventDefault();
+                  engineActionsRef.current.cancelAutoPilot();
                   if ('holdType' in btn) {
                     if (btn.holdType === 'sprint') touchStateRef.current.sprint = true;
                     if (btn.holdType === 'doublePress') touchStateRef.current.doublePress = true;
@@ -1641,11 +1726,11 @@ export const MatchCanvas3D: React.FC<MatchCanvas3DProps> = ({
                   top: `${rect.yPercent}%`,
                   width: `${size}px`,
                   height: `${size}px`,
-                  opacity: settings.controls.buttonOpacity,
+                  opacity: Math.min(0.76, settings.controls.buttonOpacity * 0.85),
                   transform: 'translate(-50%, -50%)',
                   touchAction: 'none',
                 }}
-                className={`pointer-events-auto absolute rounded-full ${btn.color} border border-white/45 text-[11px] font-bold text-white flex items-center justify-center shadow-lg active:scale-95`}
+                className={`pointer-events-auto absolute rounded-full ${btn.color} backdrop-blur-[1px] border border-white/40 text-[10px] font-extrabold text-white flex items-center justify-center shadow-md active:scale-95`}
               >
                 {btn.label}
               </button>

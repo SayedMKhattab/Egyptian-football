@@ -91,6 +91,8 @@ export interface AIUpdateActions {
   foulVictim: SimPlayer | null;
   homeHasPossession: boolean;
   doublePressPlayerIdx: number | null;
+  homeActivePlayerIdx: number;
+  awayActivePlayerIdx: number;
 }
 
 const _tmpDir = new THREE.Vector3();
@@ -144,6 +146,22 @@ export function updateOutfieldAndTeams(
 
   const doublePressActive = Boolean(humanIntent.doublePress && !homeHasBall && secondHomeIdx !== -1);
 
+  const homeActivePlayerIdx =
+    homeHasBall && ball.lastTouchTeam === 'home' && ball.lastTouchPlayerIndex >= 0
+      ? ball.lastTouchPlayerIndex
+      : closestHomeIdx !== -1
+      ? closestHomeIdx
+      : controlledHomeIdx;
+
+  const awayActivePlayerIdx =
+    controlledAwayIdx !== null
+      ? controlledAwayIdx
+      : awayHasBall && ball.lastTouchTeam === 'away' && ball.lastTouchPlayerIndex >= 0
+      ? ball.lastTouchPlayerIndex
+      : closestAwayIdx !== -1
+      ? closestAwayIdx
+      : 0;
+
   const actions: AIUpdateActions = {
     kickedBy: null,
     kickPower: 0,
@@ -153,6 +171,8 @@ export function updateOutfieldAndTeams(
     foulVictim: null,
     homeHasPossession: homeHasBall,
     doublePressPlayerIdx: doublePressActive ? secondHomeIdx : null,
+    homeActivePlayerIdx,
+    awayActivePlayerIdx,
   };
 
   players.forEach((p) => {

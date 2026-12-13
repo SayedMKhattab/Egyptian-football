@@ -119,7 +119,7 @@ export const TRANSLATIONS = {
       corners: 'Corners',
       foulsCards: 'Fouls / Yellow Cards',
       strikePenalty: 'Strike Penalty',
-      hints: 'Move: WASD · E: Pass/Switch · Q: Through/2-Press · Space: Shoot · R: Tackle · Signals: 1–5',
+      hints: 'Move: WASD · E: Pass/Switch · Q: Through/2-Press · Space: Shoot · R: Tackle · Tactics: 1–4',
     },
   },
   ar: {
@@ -240,7 +240,7 @@ export const TRANSLATIONS = {
       corners: 'الركنيات',
       foulsCards: 'الأخطاء / البطاقات الصفراء',
       strikePenalty: 'سدد ركلة الجزاء',
-      hints: 'تحرك: WASD · E: تمرير/تبديل · Q: بينية/ضغط×2 · Space: تسديد · R: قطع · إشارات: 1–5',
+      hints: 'تحرك: WASD · E: تمرير/تبديل · Q: بينية/ضغط×2 · Space: تسديد · R: قطع · النظام: 1–4',
     },
   },
 } as const;
