@@ -1,0 +1,1505 @@
+import React, { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import {
+  Camera,
+  Pause,
+  Play,
+  RotateCcw,
+  Settings as SettingsIcon,
+  LogOut,
+  Film,
+  Volume2,
+  VolumeX,
+  Repeat,
+  Radio,
+} from 'lucide-react';
+import type {
+  CameraMode,
+  GameSettings,
+  MatchConfig,
+  MatchEvent,
+  MatchStats,
+  ReplayFrame,
+  StadiumData,
+  TacticalStyle,
+  TeamData,
+} from '../types/football';
+import { t } from '../data/localization';
+import { audioEngine } from '../systems/audioEngine';
+import { buildStadiumScene, HALF_L, HALF_W, type BuiltStadium } from './stadiumBuilder';
+import {
+  buildArticulatedPlayer,
+  updatePlayerRigAnimation,
+  type ArticulatedPlayerRig,
+} from './playerMeshBuilder';
+import {
+  BALL_RADIUS,
+  createBallVisual,
+  stepBallPhysics,
+  syncBallVisual,
+  type BallState,
+} from './footballPhysics';
+import { getDifficultyProfile, updateGoalkeeperAI, type SimPlayer } from './goalkeeperAI';
+import {
+  createTeamSimPlayers,
+  resetPlayersForKickoff,
+  updateOutfieldAndTeams,
+  type PlayerIntent,
+} from './teamAI';
+
+interface MatchCanvas3DProps {
+  config: MatchConfig;
+  homeTeam: TeamData;
+  awayTeam: TeamData;
+  stadium: StadiumData;
+  settings: GameSettings;
+  onOpenSettings: () => void;
+  onMatchFinished: (stats: MatchStats, events: MatchEvent[]) => void;
+  onExitMatch: () => void;
+}
+
+type MatchPhase =
+  | 'FirstHalf'
+  | 'HalfTime'
+  | 'SecondHalf'
+  | 'ExtraTime1'
+  | 'ExtraTime2'
+  | 'PenaltyShootout'
+  | 'FullTime';
+
+const CAMERA_MODES: CameraMode[] = [
+  'Broadcast',
+  'DynamicTV',
+  'Wide',
+  'Tactical',
+  'PlayerFollow',
+  'Penalty',
+];
+
+function createEmptyStats(): MatchStats {
+  return {
+    homeGoals: 0,
+    awayGoals: 0,
+    homeShots: 0,
+    awayShots: 0,
+    homeShotsOnTarget: 0,
+    awayShotsOnTarget: 0,
+    homePossessionTicks: 1,
+    awayPossessionTicks: 1,
+    homePasses: 0,
+    awayPasses: 0,
+    homeTackles: 0,
+    awayTackles: 0,
+    homeCorners: 0,
+    awayCorners: 0,
+    homeFouls: 0,
+    awayFouls: 0,
+    homeYellowCards: 0,
+    awayYellowCards: 0,
+    homeRedCards: 0,
+    awayRedCards: 0,
+    homeXG: 0,
+    awayXG: 0,
+  };
+}
+
+export const MatchCanvas3D: React.FC<MatchCanvas3DProps> = ({
+  config,
+  homeTeam,
+  awayTeam,
+  stadium,
+  settings,
+  onOpenSettings,
+  onMatchFinished,
+  onExitMatch,
+}) => {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+
+  const [paused, setPaused] = useState(false);
+  const pausedRef = useRef(false);
+  pausedRef.current = paused;
+
+  const [cameraMode, setCameraMode] = useState<CameraMode>(
+    config.mode === 'PenaltyShootout' ? 'Penalty' : config.cameraMode
+  );
+  const cameraModeRef = useRef(cameraMode);
+  cameraModeRef.current = cameraMode;
+
+  const [phase, setPhase] = useState<MatchPhase>(
+    config.mode === 'PenaltyShootout' ? 'PenaltyShootout' : 'FirstHalf'
+  );
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
+
+  const [displayClock, setDisplayClock] = useState('00:00');
+  const [stats, setStats] = useState<MatchStats>(createEmptyStats);
+  const [events, setEvents] = useState<MatchEvent[]>([]);
+  const [bannerText, setBannerText] = useState<string | null>(null);
+  const [commentaryLine, setCommentaryLine] = useState<string>(
+    `${homeTeam.name} vs ${awayTeam.name} — Kick-off at ${stadium.name}`
+  );
+  const [shotPowerUi, setShotPowerUi] = useState(0);
+  const [replayActive, setReplayActive] = useState(false);
+  const replayActiveRef = useRef(false);
+  replayActiveRef.current = replayActive;
+
+  const [penaltyScore, setPenaltyScore] = useState<{
+    home: Array<'scored' | 'missed'>;
+    away: Array<'scored' | 'missed'>;
+    turn: 'home' | 'away';
+    kickNum: number;
+  }>({ home: [], away: [], turn: 'home', kickNum: 1 });
+
+  const [webglError, setWebglError] = useState<string | null>(null);
+  const [mutedQuick, setMutedQuick] = useState(settings.audio.muted.master);
+
+  // Touch virtual joystick & button input state
+  const touchStateRef = useRef({
+    moveX: 0,
+    moveZ: 0,
+    sprint: false,
+    pass: false,
+    through: false,
+    shoot: false,
+    skill: false,
+    tackle: false,
+    switchPlayer: false,
+    shotCharge: 0,
+  });
+
+  const joystickOriginRef = useRef<{ id: number; cx: number; cy: number } | null>(null);
+  const [joystickKnob, setJoystickKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+
+  const [activeTactics, setActiveTactics] = useState<TacticalStyle>(homeTeam.tactics);
+  const activeTacticsRef = useRef<TacticalStyle>(homeTeam.tactics);
+  activeTacticsRef.current = activeTactics;
+
+  const [activePlayerInfo, setActivePlayerInfo] = useState<{
+    number: number;
+    name: string;
+    position: string;
+    autoPilot: boolean;
+  }>({
+    number: homeTeam.players[9]?.number ?? 9,
+    name: homeTeam.players[9]?.name ?? 'Striker',
+    position: homeTeam.players[9]?.position ?? 'ST',
+    autoPilot: false,
+  });
+
+  // Match engine action trigger ref
+  const engineActionsRef = useRef<{
+    restart: () => void;
+    startSecondHalf: () => void;
+    triggerReplay: () => void;
+    switchPlayer: (targetIdx?: number) => void;
+  }>({
+    restart: () => {},
+    startSecondHalf: () => {},
+    triggerReplay: () => {},
+    switchPlayer: () => {},
+  });
+
+  const lang = settings.language.code;
+  const copy = t(lang);
+  const isRtl = lang === 'ar';
+
+  useEffect(() => {
+    audioEngine.updateSettings(settings.audio);
+    audioEngine.startStadiumAmbience();
+    return () => {
+      audioEngine.stopStadiumAmbience();
+    };
+  }, [settings.audio]);
+
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    // Software WebGL guard
+    const isSoftwareGl = (() => {
+      const c = document.createElement('canvas');
+      const gl = c.getContext('webgl2') || c.getContext('webgl');
+      if (!gl) return true;
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+      const gpu = String(gl.getParameter(param));
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    })();
+
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !isSoftwareGl && settingsRef.current.graphics.quality !== 'Low',
+        powerPreference: 'high-performance',
+      });
+    } catch {
+      setWebglError('WebGL rendering context could not be initialized on this device.');
+      return;
+    }
+
+    const q = settingsRef.current.graphics.quality;
+    const basePixelRatio =
+      q === 'Ultra' ? 2 : q === 'High' ? 1.5 : q === 'Medium' ? 1.1 : 0.85;
+    renderer.setPixelRatio(
+      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, basePixelRatio) * settingsRef.current.graphics.resolutionScale
+    );
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    renderer.shadowMap.enabled = !isSoftwareGl && settingsRef.current.graphics.shadowQuality !== 'Off';
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const canvas = renderer.domElement;
+    canvas.style.display = 'block';
+    canvas.style.width = '100%';
+    canvas.style.height = '100%';
+    container.appendChild(canvas);
+
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      pausedRef.current = true;
+      setPaused(true);
+    };
+    const onContextRestored = () => {
+      setWebglError(null);
+    };
+    canvas.addEventListener('webglcontextlost', onContextLost);
+    canvas.addEventListener('webglcontextrestored', onContextRestored);
+
+    const scene = new THREE.Scene();
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const roomEnv = new RoomEnvironment();
+    scene.environment = pmrem.fromScene(roomEnv, 0.04).texture;
+    roomEnv.dispose();
+    pmrem.dispose();
+
+    const camera = new THREE.PerspectiveCamera(
+      46,
+      container.clientWidth / Math.max(1, container.clientHeight),
+      0.5,
+      400
+    );
+    camera.position.set(0, 26, -34);
+
+    // Build stadium
+    const builtStadium: BuiltStadium = buildStadiumScene(
+      scene,
+      stadium,
+      config.timeOfDay,
+      config.weather,
+      settingsRef.current.graphics.crowdQuality,
+      renderer.shadowMap.enabled,
+      renderer.capabilities.getMaxAnisotropy()
+    );
+
+    // Build 22 articulated players
+    const homeSim = createTeamSimPlayers(homeTeam, 'home');
+    const awaySim = createTeamSimPlayers(awayTeam, 'away');
+    const allPlayers: SimPlayer[] = [...homeSim, ...awaySim];
+
+    const homeKit = homeTeam.kits[config.homeKitSlot] || homeTeam.kits.home;
+    const awayKit = awayTeam.kits[config.awayKitSlot] || awayTeam.kits.away;
+
+    const playerRigs = new Map<string, ArticulatedPlayerRig>();
+    allPlayers.forEach((sp) => {
+      const isGK = sp.index === 0;
+      const kit = isGK
+        ? sp.team === 'home'
+          ? homeTeam.kits.gk
+          : awayTeam.kits.gk
+        : sp.team === 'home'
+        ? homeKit
+        : awayKit;
+      const rig = buildArticulatedPlayer(sp.data, kit, isGK, renderer.shadowMap.enabled);
+      rig.root.position.copy(sp.pos);
+      rig.root.rotation.y = sp.rotY;
+      scene.add(rig.root);
+      playerRigs.set(sp.id, rig);
+    });
+
+    // Build ball
+    const ball: BallState = {
+      pos: new THREE.Vector3(0, BALL_RADIUS, 0),
+      vel: new THREE.Vector3(),
+      spin: new THREE.Vector3(),
+      lastTouchTeam: null,
+      lastTouchPlayerIndex: -1,
+      inNet: false,
+    };
+    const ballVisual = createBallVisual(scene, renderer.shadowMap.enabled);
+
+    if (!isSoftwareGl) {
+      renderer.compile(scene, camera);
+    }
+
+    // Match runtime state
+    let matchStats = createEmptyStats();
+    let matchEvents: MatchEvent[] = [];
+    let matchElapsedReal = 0;
+    const halfSecondsReal = Math.max(30, config.halfDurationMinutes * 60);
+    let controlledHomeIdx = 9;
+    let controlledAwayIdx: number | null = config.twoPlayerLocal ? 9 : null;
+    let goalCelebrationTimer = 0;
+    let celebrationTeam: 'home' | 'away' | null = null;
+    let crowdExcitedTimer = 0;
+
+    // Replay ring buffer (180 frames)
+    const replayBuffer: ReplayFrame[] = [];
+    let replayCursor = 0;
+
+    // Penalty shootout helper setup
+    const setupPenaltyShot = (takerTeam: 'home' | 'away') => {
+      ball.pos.set(0, BALL_RADIUS, HALF_L - 11);
+      ball.vel.set(0, 0, 0);
+      ball.spin.set(0, 0, 0);
+      ball.inNet = false;
+      allPlayers.forEach((p) => {
+        p.vel.set(0, 0, 0);
+        if (p.team === 'away' && p.index === 0) {
+          p.pos.set(0, 0, HALF_L - 0.3);
+          p.rotY = Math.PI;
+          p.pose = 'gkReady';
+        } else if (p.team === takerTeam && p.index === 9) {
+          p.pos.set(0, 0, HALF_L - 15);
+          p.rotY = 0;
+        } else {
+          p.pos.set((p.index - 5) * 3, 0, 0);
+          p.rotY = 0;
+        }
+      });
+      controlledHomeIdx = 9;
+    };
+
+    if (config.mode === 'PenaltyShootout') {
+      setupPenaltyShot('home');
+    } else if (config.mode === 'Training') {
+      ball.pos.set(0, BALL_RADIUS, HALF_L - 22);
+      const st = allPlayers.find((p) => p.team === 'home' && p.index === 9);
+      if (st) st.pos.set(0, 0, HALF_L - 24);
+    }
+
+    // Keyboard state
+    const keys = new Set<string>();
+    let shotCharging = false;
+    let shotChargeVal = 0;
+    let shootTriggered = false;
+    let passTriggered = false;
+    let throughTriggered = false;
+    let skillTriggered = false;
+    let tackleTriggered = false;
+    let switchTriggered = false;
+
+    let idleSeconds = 0;
+    let isAutoPilot = false;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(e.code)) {
+        e.preventDefault();
+      }
+      if (e.code === 'Escape') {
+        setPaused((p) => !p);
+        return;
+      }
+      // Live tactical signal hotkeys 1-5
+      if (e.code === 'Digit1') { setActiveTactics('HighPress'); pushBanner('SIGNAL: HIGH PRESS'); return; }
+      if (e.code === 'Digit2') { setActiveTactics('Possession'); pushBanner('SIGNAL: POSSESSION'); return; }
+      if (e.code === 'Digit3') { setActiveTactics('Counterattack'); pushBanner('SIGNAL: COUNTER'); return; }
+      if (e.code === 'Digit4') { setActiveTactics('WideAttack'); pushBanner('SIGNAL: WIDE ATTACK'); return; }
+      if (e.code === 'Digit5') { setActiveTactics('LowBlock'); pushBanner('SIGNAL: LOW BLOCK'); return; }
+
+      idleSeconds = 0;
+      isAutoPilot = false;
+      keys.add(e.code);
+      if (e.code === 'Space' && !shotCharging) {
+        shotCharging = true;
+        shotChargeVal = 0.2;
+      }
+      if (e.code === 'KeyE' || e.code === 'KeyK') passTriggered = true;
+      if (e.code === 'KeyQ' || e.code === 'KeyL') throughTriggered = true;
+      if (e.code === 'KeyF') skillTriggered = true;
+      if (e.code === 'KeyR') tackleTriggered = true;
+      if (e.code === 'KeyC' || e.code === 'Tab') switchTriggered = true;
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      keys.delete(e.code);
+      if (e.code === 'Space' && shotCharging) {
+        shotCharging = false;
+        shootTriggered = true;
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+
+    // Click directly on any home outfield player in 3D to switch control to them
+    const raycaster = new THREE.Raycaster();
+    const pointerNdc = new THREE.Vector2();
+    const onCanvasClick = (e: MouseEvent) => {
+      const rect = canvas.getBoundingClientRect();
+      pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointerNdc, camera);
+      let bestIdx = -1;
+      let bestDist = 2.6;
+      allPlayers.forEach((p) => {
+        if (p.team !== 'home' || p.index === 0 || p.redCard) return;
+        const d = raycaster.ray.distanceToPoint(p.pos);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = p.index;
+        }
+      });
+      if (bestIdx !== -1) {
+        controlledHomeIdx = bestIdx;
+        idleSeconds = 0;
+        isAutoPilot = false;
+      }
+    };
+    canvas.addEventListener('click', onCanvasClick);
+
+    const pushBanner = (msg: string, comm?: string) => {
+      setBannerText(msg);
+      if (comm) setCommentaryLine(comm);
+      window.setTimeout(() => {
+        setBannerText((curr) => (curr === msg ? null : curr));
+      }, 2200);
+    };
+
+    const switchClosestPlayer = (team: 'home' | 'away') => {
+      let bestIdx = 9;
+      let bestDist = 999;
+      allPlayers.forEach((p) => {
+        if (p.team !== team || p.index === 0 || p.redCard) return;
+        const currIdx = team === 'home' ? controlledHomeIdx : controlledAwayIdx;
+        if (p.index === currIdx) return;
+        const d = p.pos.distanceTo(ball.pos);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = p.index;
+        }
+      });
+      if (team === 'home') controlledHomeIdx = bestIdx;
+      else controlledAwayIdx = bestIdx;
+    };
+
+    const resetBallAndPlayers = (kickoffTeam: 'home' | 'away') => {
+      ball.pos.set(0, BALL_RADIUS, 0);
+      ball.vel.set(0, 0, 0);
+      ball.spin.set(0, 0, 0);
+      ball.inNet = false;
+      resetPlayersForKickoff(allPlayers, kickoffTeam, homeTeam, awayTeam);
+    };
+
+    engineActionsRef.current = {
+      restart: () => {
+        matchStats = createEmptyStats();
+        matchEvents = [];
+        matchElapsedReal = 0;
+        goalCelebrationTimer = 0;
+        idleSeconds = 0;
+        isAutoPilot = false;
+        setStats(matchStats);
+        setEvents([]);
+        setPhase(config.mode === 'PenaltyShootout' ? 'PenaltyShootout' : 'FirstHalf');
+        setPaused(false);
+        setReplayActive(false);
+        resetBallAndPlayers('home');
+        if (config.mode === 'PenaltyShootout') setupPenaltyShot('home');
+        audioEngine.playWhistle('kickoff');
+        pushBanner('KICK OFF', `${homeTeam.name} vs ${awayTeam.name} restarts.`);
+      },
+      startSecondHalf: () => {
+        setPhase('SecondHalf');
+        resetBallAndPlayers('away');
+        audioEngine.playWhistle('kickoff');
+        pushBanner('SECOND HALF', 'Second half underway!');
+      },
+      triggerReplay: () => {
+        if (replayBuffer.length > 10) {
+          replayCursor = 0;
+          setPaused(false);
+          setReplayActive(true);
+        }
+      },
+      switchPlayer: (targetIdx?: number) => {
+        idleSeconds = 0;
+        isAutoPilot = false;
+        if (typeof targetIdx === 'number') {
+          controlledHomeIdx = targetIdx;
+        } else {
+          switchClosestPlayer('home');
+        }
+      },
+    };
+
+    audioEngine.playWhistle('kickoff');
+    pushBanner('KICK OFF', `Underway at ${stadium.name}!`);
+
+    // Resize handling
+    const onResize = () => {
+      if (!container) return;
+      camera.aspect = container.clientWidth / Math.max(1, container.clientHeight);
+      camera.updateProjectionMatrix();
+      renderer.setSize(container.clientWidth, container.clientHeight);
+    };
+    window.addEventListener('resize', onResize);
+
+    // Pre-allocated vectors for camera & crowd updates (zero GC in loop)
+    const _camTargetPos = new THREE.Vector3();
+    const _camLookTarget = new THREE.Vector3();
+    const _dummyObj = new THREE.Object3D();
+
+    let lastTime = performance.now();
+    let uiSyncAccum = 0;
+    let frameId = 0;
+    let disposed = false;
+
+    function afterDraw(cb: () => void) {
+      const gl = renderer.getContext() as WebGL2RenderingContext;
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      const poll = () => {
+        if (disposed) return;
+        const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        if (state === gl.UNSIGNALED) {
+          frameId = window.setTimeout(poll, 5);
+        } else {
+          if (sync) gl.deleteSync(sync);
+          frameId = window.setTimeout(cb, 80);
+        }
+      };
+      frameId = window.setTimeout(poll, 5);
+    }
+
+    const tick = () => {
+      if (disposed) return;
+      const now = performance.now();
+      const rawDt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+      const dt = rawDt * settingsRef.current.gameplay.gameSpeed;
+
+      // Instant Slow-Motion Replay Playback
+      if (replayActiveRef.current && replayBuffer.length > 0) {
+        const idx = Math.min(replayBuffer.length - 1, Math.floor(replayCursor));
+        const frame = replayBuffer[idx];
+        ball.pos.set(...frame.ballPos);
+        ballVisual.sphere.position.copy(ball.pos);
+        ballVisual.shadow.position.set(ball.pos.x, 0.02, ball.pos.z);
+        allPlayers.forEach((p, i) => {
+          const pf = frame.players[i];
+          if (!pf) return;
+          const rig = playerRigs.get(p.id);
+          if (rig) {
+            rig.root.position.set(...pf.pos);
+            rig.root.rotation.y = pf.rotY;
+            updatePlayerRigAnimation(rig, pf.action as SimPlayer['pose'], pf.speed, idx * 0.25, 0);
+          }
+        });
+        _camTargetPos.set(ball.pos.x + 8, ball.pos.y + 4.5, ball.pos.z - 10);
+        camera.position.lerp(_camTargetPos, 0.12);
+        camera.lookAt(ball.pos);
+        replayCursor += 0.42;
+        if (replayCursor >= replayBuffer.length) {
+          setReplayActive(false);
+        }
+        renderer.render(scene, camera);
+        if (isSoftwareGl) afterDraw(tick);
+        else frameId = requestAnimationFrame(tick);
+        return;
+      }
+
+      if (
+        !pausedRef.current &&
+        phaseRef.current !== 'HalfTime' &&
+        phaseRef.current !== 'FullTime'
+      ) {
+        // Handle shot charging
+        const touch = touchStateRef.current;
+        if (shotCharging || touch.shoot) {
+          shotChargeVal = Math.min(1, shotChargeVal + dt * 1.45);
+          setShotPowerUi(Math.round(shotChargeVal * 100));
+        } else if (shotPowerUi > 0 && !shootTriggered) {
+          setShotPowerUi(0);
+        }
+
+        // Handle player switch (strictly user-controlled)
+        if (switchTriggered || touch.switchPlayer) {
+          switchTriggered = false;
+          touch.switchPlayer = false;
+          idleSeconds = 0;
+          isAutoPilot = false;
+          switchClosestPlayer('home');
+        }
+
+        // Build human intent (WASD + Touch)
+        let mx = touch.moveX;
+        let mz = touch.moveZ;
+        if (keys.has('KeyA') || (!config.twoPlayerLocal && keys.has('ArrowLeft'))) mx -= 1;
+        if (keys.has('KeyD') || (!config.twoPlayerLocal && keys.has('ArrowRight'))) mx += 1;
+        if (keys.has('KeyW') || (!config.twoPlayerLocal && keys.has('ArrowUp'))) mz += 1;
+        if (keys.has('KeyS') || (!config.twoPlayerLocal && keys.has('ArrowDown'))) mz -= 1;
+
+        const hasUserInput =
+          Math.abs(mx) > 0.05 ||
+          Math.abs(mz) > 0.05 ||
+          passTriggered ||
+          throughTriggered ||
+          shootTriggered ||
+          shotCharging ||
+          skillTriggered ||
+          tackleTriggered ||
+          touch.pass ||
+          touch.through ||
+          touch.shoot ||
+          touch.skill ||
+          touch.tackle ||
+          touch.sprint;
+
+        if (hasUserInput) {
+          idleSeconds = 0;
+          isAutoPilot = false;
+        } else {
+          idleSeconds += rawDt;
+          if (idleSeconds >= 3.0) {
+            isAutoPilot = true;
+          }
+        }
+
+        const humanIntent: PlayerIntent = {
+          moveX: mx,
+          moveZ: mz,
+          sprint: keys.has('ShiftLeft') || keys.has('ShiftRight') || touch.sprint,
+          pass: passTriggered || touch.pass,
+          through: throughTriggered || touch.through,
+          shoot: shootTriggered || touch.shoot,
+          skill: skillTriggered || touch.skill,
+          tackle: tackleTriggered || touch.tackle,
+          shotCharge: touch.shoot ? Math.max(0.65, shotChargeVal) : shotChargeVal,
+        };
+
+        passTriggered = false;
+        throughTriggered = false;
+        shootTriggered = false;
+        skillTriggered = false;
+        tackleTriggered = false;
+        touch.pass = false;
+        touch.through = false;
+        touch.shoot = false;
+        touch.skill = false;
+        touch.tackle = false;
+
+        // Optional local 2-player intent on Arrow keys
+        let awayIntent: PlayerIntent | null = null;
+        if (config.twoPlayerLocal) {
+          let ax = 0;
+          let az = 0;
+          if (keys.has('ArrowLeft')) ax -= 1;
+          if (keys.has('ArrowRight')) ax += 1;
+          if (keys.has('ArrowUp')) az += 1;
+          if (keys.has('ArrowDown')) az -= 1;
+          awayIntent = {
+            moveX: ax,
+            moveZ: az,
+            sprint: keys.has('Numpad0') || keys.has('Period'),
+            pass: keys.has('KeyM'),
+            through: keys.has('KeyN'),
+            shoot: keys.has('Enter'),
+            skill: false,
+            tackle: keys.has('Slash'),
+            shotCharge: 0.65,
+          };
+        }
+
+        if (goalCelebrationTimer > 0) {
+          goalCelebrationTimer -= dt;
+          allPlayers.forEach((p) => {
+            if (p.team === celebrationTeam && p.index !== 0) {
+              p.pose = 'celebrate';
+              p.phase += dt * 7;
+            }
+          });
+          if (goalCelebrationTimer <= 0) {
+            const kickoffTeam = celebrationTeam === 'home' ? 'away' : 'home';
+            celebrationTeam = null;
+            if (config.mode === 'PenaltyShootout') {
+              const nextTurn = penaltyScore.turn === 'home' ? 'away' : 'home';
+              setupPenaltyShot(nextTurn);
+            } else {
+              resetBallAndPlayers(kickoffTeam);
+              audioEngine.playWhistle('kickoff');
+            }
+          }
+        } else {
+          // Apply live tactical signal override to home team
+          const liveHomeTeam: TeamData = { ...homeTeam, tactics: activeTacticsRef.current };
+          const diffProfile = getDifficultyProfile(config.difficulty);
+          const aiActions = updateOutfieldAndTeams(
+            allPlayers,
+            ball,
+            controlledHomeIdx,
+            controlledAwayIdx,
+            humanIntent,
+            awayIntent,
+            liveHomeTeam,
+            awayTeam,
+            diffProfile,
+            config,
+            settingsRef.current.gameplay.passAssistance,
+            dt,
+            isAutoPilot
+          );
+
+          if (aiActions.kickedBy) {
+            audioEngine.playKick(aiActions.kickPower);
+            if (aiActions.isShot) {
+              if (aiActions.kickedBy.team === 'home') {
+                matchStats.homeShots += 1;
+                matchStats.homeXG = Number((matchStats.homeXG + 0.14).toFixed(2));
+              } else {
+                matchStats.awayShots += 1;
+                matchStats.awayXG = Number((matchStats.awayXG + 0.14).toFixed(2));
+              }
+            }
+            if (aiActions.isPass) {
+              if (aiActions.kickedBy.team === 'home') matchStats.homePasses += 1;
+              else matchStats.awayPasses += 1;
+            }
+          }
+
+          if (aiActions.foulCommittedBy && config.fouls) {
+            const offender = aiActions.foulCommittedBy;
+            audioEngine.playWhistle('foul');
+            if (offender.team === 'home') matchStats.homeFouls += 1;
+            else matchStats.awayFouls += 1;
+
+            const isYellow = Math.random() < 0.45;
+            if (isYellow) {
+              offender.yellowCards += 1;
+              if (offender.yellowCards >= 2) {
+                offender.redCard = true;
+                if (offender.team === 'home') matchStats.homeRedCards += 1;
+                else matchStats.awayRedCards += 1;
+                pushBanner(copy.hud.redCard, `Red card! ${offender.data.name} is sent off!`);
+              } else {
+                if (offender.team === 'home') matchStats.homeYellowCards += 1;
+                else matchStats.awayYellowCards += 1;
+                pushBanner(copy.hud.yellowCard, `Yellow card shown to ${offender.data.name}.`);
+              }
+            } else {
+              pushBanner(copy.hud.foul, `Free kick awarded after challenge by ${offender.data.name}.`);
+            }
+            ball.vel.set(0, 0, 0);
+            ball.pos.set(offender.pos.x, BALL_RADIUS, offender.pos.z);
+          }
+
+          // Update both Goalkeepers
+          const gkHome = allPlayers.find((p) => p.team === 'home' && p.index === 0)!;
+          const gkAway = allPlayers.find((p) => p.team === 'away' && p.index === 0)!;
+          const saveHome = updateGoalkeeperAI(gkHome, ball, diffProfile, allPlayers, dt);
+          const saveAway = updateGoalkeeperAI(gkAway, ball, diffProfile, allPlayers, dt);
+
+          if (saveHome.saved || saveAway.saved) {
+            const saver = saveHome.saved ? gkHome : gkAway;
+            audioEngine.playKick(0.6);
+            if (saver.team === 'home') matchStats.awayShotsOnTarget += 1;
+            else matchStats.homeShotsOnTarget += 1;
+            crowdExcitedTimer = 1.4;
+            setCommentaryLine(`Big save by ${saver.data.name}!`);
+          }
+
+          // Step Ball Physics
+          const ballEvents = stepBallPhysics(ball, dt, config.weather);
+          if (ballEvents.hitPost) {
+            audioEngine.playPostHit();
+            crowdExcitedTimer = 1.8;
+            setCommentaryLine('Off the woodwork! Inches away!');
+          }
+
+          if (ballEvents.scoredTeam) {
+            const scorerTeam = ballEvents.scoredTeam;
+            if (scorerTeam === 'home') {
+              matchStats.homeGoals += 1;
+              matchStats.homeShotsOnTarget += 1;
+            } else {
+              matchStats.awayGoals += 1;
+              matchStats.awayShotsOnTarget += 1;
+            }
+            const scorerPlayer =
+              allPlayers.find(
+                (p) => p.team === scorerTeam && p.index === ball.lastTouchPlayerIndex
+              ) || allPlayers.find((p) => p.team === scorerTeam && p.index === 9)!;
+            const minute = Math.min(90, Math.max(1, Math.round((matchElapsedReal / (halfSecondsReal * 2)) * 90)));
+            matchEvents = [
+              ...matchEvents,
+              {
+                minute,
+                team: scorerTeam,
+                type: 'Goal',
+                playerName: scorerPlayer.data.name,
+                detail: `${scorerTeam === 'home' ? homeTeam.shortName : awayTeam.shortName} goal`,
+              },
+            ];
+            setEvents([...matchEvents]);
+            setStats({ ...matchStats });
+            audioEngine.playGoalRoar();
+            audioEngine.playWhistle('kickoff');
+            goalCelebrationTimer = 3.0;
+            celebrationTeam = scorerTeam;
+            crowdExcitedTimer = 3.2;
+            pushBanner(
+              `${copy.hud.goal} ${scorerPlayer.data.name}`,
+              `GOAL! ${scorerPlayer.data.name} finds the net for ${
+                scorerTeam === 'home' ? homeTeam.name : awayTeam.name
+              }!`
+            );
+          } else if (ballEvents.outOfBounds) {
+            ball.pos.copy(ballEvents.outPos);
+            ball.vel.set(0, 0, 0);
+            ball.spin.set(0, 0, 0);
+            if (ballEvents.outOfBounds === 'corner') {
+              if (ball.pos.z > 0) matchStats.homeCorners += 1;
+              else matchStats.awayCorners += 1;
+              setCommentaryLine('Corner kick awarded.');
+            } else if (ballEvents.outOfBounds === 'goal-kick') {
+              setCommentaryLine('Goal kick.');
+            } else {
+              setCommentaryLine('Throw-in on the touchline.');
+            }
+          }
+
+          // Possession tracking
+          if (ball.lastTouchTeam === 'home') matchStats.homePossessionTicks += 1;
+          else if (ball.lastTouchTeam === 'away') matchStats.awayPossessionTicks += 1;
+
+          // Match Clock progression
+          if (config.mode !== 'Training' && config.mode !== 'PenaltyShootout') {
+            matchElapsedReal += dt;
+            if (phaseRef.current === 'FirstHalf' && matchElapsedReal >= halfSecondsReal) {
+              setPhase('HalfTime');
+              audioEngine.playWhistle('fulltime');
+              pushBanner(copy.hud.halfTime, 'The referee blows for half-time.');
+            } else if (phaseRef.current === 'SecondHalf' && matchElapsedReal >= halfSecondsReal * 2) {
+              if (config.extraTime && matchStats.homeGoals === matchStats.awayGoals) {
+                setPhase('ExtraTime1');
+                resetBallAndPlayers('home');
+                audioEngine.playWhistle('kickoff');
+                pushBanner('EXTRA TIME', 'Level after 90 minutes — Extra time begins!');
+              } else {
+                setPhase('FullTime');
+                audioEngine.playWhistle('fulltime');
+                pushBanner(copy.hud.fullTime, 'Full-time whistle!');
+                onMatchFinished(matchStats, matchEvents);
+              }
+            } else if (phaseRef.current === 'ExtraTime1' && matchElapsedReal >= halfSecondsReal * 2.33) {
+              setPhase('ExtraTime2');
+              resetBallAndPlayers('away');
+              audioEngine.playWhistle('kickoff');
+            } else if (phaseRef.current === 'ExtraTime2' && matchElapsedReal >= halfSecondsReal * 2.66) {
+              setPhase('FullTime');
+              audioEngine.playWhistle('fulltime');
+              pushBanner(copy.hud.fullTime, 'End of extra time!');
+              onMatchFinished(matchStats, matchEvents);
+            }
+          }
+        }
+
+        // Record replay frame into ring buffer
+        replayBuffer.push({
+          time: matchElapsedReal,
+          ballPos: [ball.pos.x, ball.pos.y, ball.pos.z],
+          ballQuat: [0, 0, 0, 1],
+          players: allPlayers.map((p) => ({
+            pos: [p.pos.x, p.pos.y, p.pos.z],
+            rotY: p.rotY,
+            speed: Math.hypot(p.vel.x, p.vel.z),
+            action: p.pose,
+          })),
+        });
+        if (replayBuffer.length > 180) replayBuffer.shift();
+      }
+
+      // Sync visual meshes & animations
+      syncBallVisual(ballVisual, ball, dt);
+      allPlayers.forEach((p) => {
+        const rig = playerRigs.get(p.id);
+        if (!rig) return;
+        rig.root.visible = !p.redCard;
+        rig.root.position.copy(p.pos);
+        rig.root.rotation.y = p.rotY;
+        const isSelected =
+          (p.team === 'home' && p.index === controlledHomeIdx) ||
+          (p.team === 'away' && p.index === controlledAwayIdx);
+        rig.selectionRing.visible = isSelected;
+        const spd = Math.hypot(p.vel.x, p.vel.z);
+        updatePlayerRigAnimation(rig, p.pose, spd, p.phase, p.kickTimer);
+      });
+
+      // Animate crowd excitement & rain
+      if (crowdExcitedTimer > 0 && builtStadium.crowdMesh) {
+        crowdExcitedTimer -= dt;
+        const tNow = now * 0.012;
+        builtStadium.crowdBaseTransforms.forEach((c, idx) => {
+          const jump = Math.abs(Math.sin(tNow + c.phase)) * 0.55;
+          _dummyObj.position.set(c.x, c.y + jump, c.z);
+          _dummyObj.rotation.set(0, c.rotY, 0);
+          _dummyObj.scale.setScalar(c.scale);
+          _dummyObj.updateMatrix();
+          builtStadium.crowdMesh!.setMatrixAt(idx, _dummyObj.matrix);
+        });
+        builtStadium.crowdMesh.instanceMatrix.needsUpdate = true;
+      }
+
+      if (builtStadium.rainPoints) {
+        const attr = builtStadium.rainPoints.geometry.attributes.position as THREE.BufferAttribute;
+        for (let i = 0; i < attr.count; i++) {
+          let ry = attr.getY(i) - 24 * dt;
+          if (ry < 0) ry = 28;
+          attr.setY(i, ry);
+        }
+        attr.needsUpdate = true;
+      }
+
+      // Smooth Damped Camera Rig
+      const camMode = cameraModeRef.current;
+      if (camMode === 'Broadcast') {
+        _camTargetPos.set(
+          THREE.MathUtils.clamp(ball.pos.x * 0.55 - 32, -52, -16),
+          22,
+          THREE.MathUtils.clamp(ball.pos.z * 0.72, -38, 38)
+        );
+        _camLookTarget.set(ball.pos.x * 0.6, 0.5, ball.pos.z * 0.85);
+      } else if (camMode === 'DynamicTV') {
+        _camTargetPos.set(
+          THREE.MathUtils.clamp(ball.pos.x * 0.45 - 24, -44, -12),
+          16.5,
+          THREE.MathUtils.clamp(ball.pos.z * 0.8 - 6, -42, 42)
+        );
+        _camLookTarget.set(ball.pos.x * 0.7, 0.8, ball.pos.z * 0.9);
+      } else if (camMode === 'Wide') {
+        _camTargetPos.set(-46, 30, ball.pos.z * 0.45);
+        _camLookTarget.set(0, 0, ball.pos.z * 0.6);
+      } else if (camMode === 'Tactical') {
+        _camTargetPos.set(-54, 44, 0);
+        _camLookTarget.set(0, 0, 0);
+      } else if (camMode === 'PlayerFollow') {
+        const targetP = allPlayers.find((p) => p.team === 'home' && p.index === controlledHomeIdx);
+        const px = targetP ? targetP.pos.x : ball.pos.x;
+        const pz = targetP ? targetP.pos.z : ball.pos.z;
+        _camTargetPos.set(px, 6.2, pz - 12);
+        _camLookTarget.set(ball.pos.x, 1.0, ball.pos.z + 6);
+      } else if (camMode === 'Penalty') {
+        _camTargetPos.set(0, 3.8, HALF_L - 18.5);
+        _camLookTarget.set(0, 1.4, HALF_L);
+      } else {
+        _camTargetPos.set(-28, 18, ball.pos.z * 0.65);
+        _camLookTarget.set(ball.pos.x, 0.5, ball.pos.z);
+      }
+
+      const dampLambda = isSoftwareGl ? 20 : 5.5;
+      camera.position.x = THREE.MathUtils.damp(camera.position.x, _camTargetPos.x, dampLambda, rawDt);
+      camera.position.y = THREE.MathUtils.damp(camera.position.y, _camTargetPos.y, dampLambda, rawDt);
+      camera.position.z = THREE.MathUtils.damp(camera.position.z, _camTargetPos.z, dampLambda, rawDt);
+      camera.lookAt(_camLookTarget);
+
+      // Sync React HUD at ~5Hz so zero GC/re-render stutter
+      uiSyncAccum += rawDt;
+      if (uiSyncAccum >= 0.2) {
+        uiSyncAccum = 0;
+        const matchMins = Math.min(120, Math.floor((matchElapsedReal / (halfSecondsReal * 2)) * 90));
+        const matchSecs = Math.floor(((matchElapsedReal / (halfSecondsReal * 2)) * 90 - matchMins) * 60);
+        setDisplayClock(
+          `${String(matchMins).padStart(2, '0')}:${String(Math.max(0, matchSecs)).padStart(2, '0')}`
+        );
+        setStats({ ...matchStats });
+        const ctrlP = allPlayers.find((p) => p.team === 'home' && p.index === controlledHomeIdx);
+        if (ctrlP) {
+          setActivePlayerInfo({
+            number: ctrlP.data.number,
+            name: ctrlP.data.name,
+            position: ctrlP.data.position,
+            autoPilot: isAutoPilot,
+          });
+        }
+      }
+
+      renderer.render(scene, camera);
+      if (isSoftwareGl) afterDraw(tick);
+      else frameId = requestAnimationFrame(tick);
+    };
+
+    tick();
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(frameId);
+      clearTimeout(frameId);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('resize', onResize);
+      canvas.removeEventListener('click', onCanvasClick);
+      canvas.removeEventListener('webglcontextlost', onContextLost);
+      canvas.removeEventListener('webglcontextrestored', onContextRestored);
+      playerRigs.forEach((rig) => rig.dispose());
+      ballVisual.dispose();
+      builtStadium.dispose();
+      renderer.dispose();
+      if (canvas.parentElement === container) {
+        container.removeChild(canvas);
+      }
+    };
+  }, [config, homeTeam, awayTeam, stadium]);
+
+  const totalPoss = stats.homePossessionTicks + stats.awayPossessionTicks;
+  const homePossPct = Math.round((stats.homePossessionTicks / totalPoss) * 100);
+  const awayPossPct = 100 - homePossPct;
+
+  const handleJoystickStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    const touch = e.changedTouches[0];
+    if (!touch) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    joystickOriginRef.current = {
+      id: touch.identifier,
+      cx: rect.left + rect.width / 2,
+      cy: rect.top + rect.height / 2,
+    };
+  };
+
+  const handleJoystickMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    const origin = joystickOriginRef.current;
+    if (!origin) return;
+    const touch = Array.from(e.changedTouches).find((t) => t.identifier === origin.id);
+    if (!touch) return;
+    const maxR = 42 * settings.controls.joystickSize;
+    const dx = touch.clientX - origin.cx;
+    const dy = touch.clientY - origin.cy;
+    const dist = Math.hypot(dx, dy);
+    const clamped = Math.min(dist, maxR);
+    const angle = Math.atan2(dy, dx);
+    const kx = Math.cos(angle) * clamped;
+    const ky = Math.sin(angle) * clamped;
+    setJoystickKnob({ x: kx, y: ky });
+    // Pitch X right, Z forward (+Z is up on screen in Broadcast/Follow)
+    touchStateRef.current.moveX = (kx / maxR) * settings.controls.sensitivity;
+    touchStateRef.current.moveZ = (-ky / maxR) * settings.controls.sensitivity;
+  };
+
+  const handleJoystickEnd = () => {
+    joystickOriginRef.current = null;
+    setJoystickKnob({ x: 0, y: 0 });
+    touchStateRef.current.moveX = 0;
+    touchStateRef.current.moveZ = 0;
+  };
+
+  const handlePenaltyKickButton = () => {
+    if (phase !== 'PenaltyShootout') return;
+    const scored = Math.random() < 0.74;
+    setPenaltyScore((prev) => {
+      const nextHome = prev.turn === 'home' ? [...prev.home, scored ? 'scored' : 'missed'] : prev.home;
+      const nextAway = prev.turn === 'away' ? [...prev.away, scored ? 'scored' : 'missed'] : prev.away;
+      return {
+        home: nextHome as Array<'scored' | 'missed'>,
+        away: nextAway as Array<'scored' | 'missed'>,
+        turn: prev.turn === 'home' ? 'away' : 'home',
+        kickNum: prev.turn === 'away' ? prev.kickNum + 1 : prev.kickNum,
+      };
+    });
+    audioEngine.playKick(0.9);
+    if (scored) audioEngine.playGoalRoar();
+    setBannerText(scored ? 'PENALTY SCORED!' : 'SAVED BY GOALKEEPER!');
+    window.setTimeout(() => setBannerText(null), 1600);
+  };
+
+  const toggleMuteQuick = () => {
+    const next = !mutedQuick;
+    setMutedQuick(next);
+    audioEngine.updateSettings({
+      ...settings.audio,
+      muted: { ...settings.audio.muted, master: next },
+    });
+  };
+
+  return (
+    <div dir={isRtl ? 'rtl' : 'ltr'} className="relative w-full h-screen overflow-hidden bg-[#06090e] select-none">
+      {/* Isolated WebGL Viewport Container */}
+      <div ref={mountRef} className="w-full h-full" />
+
+      {webglError && (
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-slate-950/95 p-6">
+          <div className="max-w-md border border-slate-800 bg-slate-900 p-6 rounded-xl text-center">
+            <h2 className="text-xl font-bold text-white mb-2">3D Renderer Unavailable</h2>
+            <p className="text-sm text-slate-400 mb-4">{webglError}</p>
+            <button
+              onClick={onExitMatch}
+              className="px-4 py-2 bg-emerald-500 text-slate-950 font-semibold rounded-lg"
+            >
+              {copy.preMatch.back}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Top Broadcast Scoreboard & Match Controls */}
+      <div className="pointer-events-none absolute top-4 inset-x-4 z-20 flex items-start justify-between gap-4">
+        <div className="pointer-events-auto flex items-center bg-[#0c111a]/92 border border-white/10 rounded-lg overflow-hidden shadow-lg">
+          <div className="flex items-center gap-2 px-3 py-2 border-e border-white/10">
+            <span
+              className="w-2.5 h-5 rounded-sm"
+              style={{ backgroundColor: homeTeam.kits[config.homeKitSlot].primary }}
+            />
+            <span className="font-display text-lg font-bold tracking-wide text-white">
+              {homeTeam.shortName}
+            </span>
+          </div>
+          <div className="px-3 py-1.5 bg-emerald-500/15 font-mono-tabular text-xl font-bold text-white">
+            {stats.homeGoals} - {stats.awayGoals}
+          </div>
+          <div className="flex items-center gap-2 px-3 py-2 border-s border-white/10">
+            <span className="font-display text-lg font-bold tracking-wide text-white">
+              {awayTeam.shortName}
+            </span>
+            <span
+              className="w-2.5 h-5 rounded-sm"
+              style={{ backgroundColor: awayTeam.kits[config.awayKitSlot].primary }}
+            />
+          </div>
+          <div className="px-3 py-2 bg-slate-900/90 border-s border-white/10 font-mono-tabular text-sm font-semibold text-emerald-400">
+            {phase === 'PenaltyShootout' ? 'PEN' : displayClock}
+          </div>
+        </div>
+
+        {/* Top-Right Quick Actions */}
+        <div className="pointer-events-auto flex items-center gap-2">
+          <button
+            onClick={() => {
+              const nextIdx = (CAMERA_MODES.indexOf(cameraMode) + 1) % CAMERA_MODES.length;
+              setCameraMode(CAMERA_MODES[nextIdx]);
+            }}
+            title={copy.hud.camera}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#0c111a]/90 border border-white/10 text-xs font-medium text-slate-200 hover:bg-slate-800 whitespace-nowrap"
+          >
+            <Camera className="w-3.5 h-3.5 text-emerald-400" />
+            <span>{cameraMode}</span>
+          </button>
+          <button
+            onClick={() => engineActionsRef.current.triggerReplay()}
+            title={copy.hud.replay}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#0c111a]/90 border border-white/10 text-xs font-medium text-slate-200 hover:bg-slate-800 whitespace-nowrap"
+          >
+            <Film className="w-3.5 h-3.5 text-amber-400" />
+            <span>{copy.hud.replay}</span>
+          </button>
+          <button
+            onClick={toggleMuteQuick}
+            aria-label="Toggle Sound"
+            className="p-2 rounded-lg bg-[#0c111a]/90 border border-white/10 text-slate-200 hover:bg-slate-800"
+          >
+            {mutedQuick ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4" />}
+          </button>
+          <button
+            onClick={() => setPaused((p) => !p)}
+            aria-label="Pause Match"
+            className="p-2 rounded-lg bg-[#0c111a]/90 border border-white/10 text-slate-200 hover:bg-slate-800"
+          >
+            <Pause className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Live Commentary & Subtitles Bar */}
+      {settings.accessibility.subtitles && (
+        <div className="pointer-events-none absolute top-16 end-4 z-20 px-4 py-1.5 rounded-md bg-[#0c111a]/82 border border-white/10 text-xs text-slate-200 max-w-sm truncate">
+          {commentaryLine}
+        </div>
+      )}
+
+      {/* Event / Goal Banner */}
+      {bannerText && (
+        <div className="pointer-events-none absolute top-28 left-1/2 -translate-x-1/2 z-30 px-8 py-3 rounded-lg bg-emerald-600/95 border border-emerald-300/40 shadow-2xl">
+          <p className="font-display text-3xl font-extrabold tracking-wider text-white uppercase">
+            {bannerText}
+          </p>
+        </div>
+      )}
+
+      {/* Penalty Shootout HUD */}
+      {phase === 'PenaltyShootout' && (
+        <div className="absolute bottom-24 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-3 bg-[#0c111a]/92 border border-white/10 px-6 py-4 rounded-xl">
+          <div className="flex items-center gap-6 text-xs font-semibold">
+            <div className="flex items-center gap-1.5">
+              <span className="text-slate-300">{homeTeam.shortName}</span>
+              {[0, 1, 2, 3, 4].map((i) => (
+                <span
+                  key={i}
+                  className={`w-3 h-3 rounded-full border border-white/25 ${
+                    penaltyScore.home[i] === 'scored'
+                      ? 'bg-emerald-400'
+                      : penaltyScore.home[i] === 'missed'
+                      ? 'bg-rose-500'
+                      : 'bg-slate-800'
+                  }`}
+                />
+              ))}
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="text-slate-300">{awayTeam.shortName}</span>
+              {[0, 1, 2, 3, 4].map((i) => (
+                <span
+                  key={i}
+                  className={`w-3 h-3 rounded-full border border-white/25 ${
+                    penaltyScore.away[i] === 'scored'
+                      ? 'bg-emerald-400'
+                      : penaltyScore.away[i] === 'missed'
+                      ? 'bg-rose-500'
+                      : 'bg-slate-800'
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+          <button
+            onClick={handlePenaltyKickButton}
+            className="px-5 py-2 rounded-lg bg-emerald-500 text-slate-950 font-semibold text-sm hover:bg-emerald-400"
+          >
+            Strike Penalty ({penaltyScore.turn.toUpperCase()})
+          </button>
+        </div>
+      )}
+
+      {/* Shot Power Meter */}
+      {shotPowerUi > 0 && (
+        <div className="pointer-events-none absolute bottom-16 left-1/2 -translate-x-1/2 z-20 w-48 bg-slate-950/90 border border-white/15 rounded-full p-1">
+          <div
+            className="h-2 rounded-full bg-gradient-to-r from-emerald-400 via-amber-400 to-rose-500"
+            style={{ width: `${shotPowerUi}%` }}
+          />
+        </div>
+      )}
+
+      {/* Manual Player Switch & Live Tactical Signals Bar */}
+      {!paused && phase !== 'HalfTime' && phase !== 'FullTime' && (
+        <div className="pointer-events-auto absolute top-16 start-4 z-20 flex flex-col gap-2">
+          <div className="flex items-center gap-2 bg-[#0c111a]/92 border border-white/10 rounded-lg px-3 py-1.5 text-xs">
+            <span className="font-mono-tabular font-bold text-emerald-400">
+              #{activePlayerInfo.number}
+            </span>
+            <span className="font-semibold text-white">{activePlayerInfo.name}</span>
+            <span className="text-slate-400">({activePlayerInfo.position})</span>
+            <span className="text-slate-500">·</span>
+            <span className={activePlayerInfo.autoPilot ? 'text-amber-400 font-semibold' : 'text-emerald-400 font-semibold'}>
+              {activePlayerInfo.autoPilot
+                ? isRtl ? 'تلقائي (3ث)' : 'AUTO (3s idle)'
+                : isRtl ? 'يدوي' : 'MANUAL'}
+            </span>
+            <button
+              onClick={() => engineActionsRef.current.switchPlayer()}
+              className="ms-2 flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-500 text-slate-950 font-bold text-[11px] hover:bg-emerald-400"
+            >
+              <Repeat className="w-3 h-3" />
+              <span>{isRtl ? 'تبديل (C)' : 'Switch (C)'}</span>
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1 bg-[#0c111a]/92 border border-white/10 rounded-lg p-1 text-[11px]">
+            <Radio className="w-3.5 h-3.5 text-sky-400 mx-1.5 shrink-0" />
+            {(
+              [
+                ['HighPress', isRtl ? '1: ضغط' : '1: Press'],
+                ['Possession', isRtl ? '2: استحواذ' : '2: Possess'],
+                ['Counterattack', isRtl ? '3: مرتدة' : '3: Counter'],
+                ['WideAttack', isRtl ? '4: أطراف' : '4: Wide'],
+                ['LowBlock', isRtl ? '5: دفاع' : '5: Defend'],
+              ] as const
+            ).map(([tactic, label]) => (
+              <button
+                key={tactic}
+                onClick={() => setActiveTactics(tactic)}
+                className={`px-2 py-1 rounded font-medium whitespace-nowrap transition-colors ${
+                  activeTactics === tactic
+                    ? 'bg-emerald-500 text-slate-950 font-bold'
+                    : 'text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Desktop Keyboard Hint Strip */}
+      {!settings.controls.showOnScreenTouch && !paused && phase !== 'HalfTime' && phase !== 'FullTime' && (
+        <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-3 px-4 py-2 rounded-lg bg-[#0c111a]/82 border border-white/10 text-[11px] text-slate-300 whitespace-nowrap">
+          <span>Move: WASD</span>
+          <span>·</span>
+          <span>Pass: E</span>
+          <span>·</span>
+          <span>Through: Q</span>
+          <span>·</span>
+          <span>Shoot: Space</span>
+          <span>·</span>
+          <span>Switch: C or Click Player</span>
+          <span>·</span>
+          <span>Signals: 1–5</span>
+        </div>
+      )}
+
+      {/* Customizable Mobile On-Screen Touch Controls */}
+      {settings.controls.showOnScreenTouch && !paused && phase !== 'HalfTime' && phase !== 'FullTime' && (
+        <div className="absolute inset-0 pointer-events-none z-20 touch-none-select">
+          {/* Left Analog Joystick */}
+          <div
+            onTouchStart={handleJoystickStart}
+            onTouchMove={handleJoystickMove}
+            onTouchEnd={handleJoystickEnd}
+            style={{
+              width: `${112 * settings.controls.joystickSize}px`,
+              height: `${112 * settings.controls.joystickSize}px`,
+              opacity: settings.controls.buttonOpacity,
+            }}
+            className="pointer-events-auto absolute bottom-8 left-8 rounded-full border-2 border-white/25 bg-slate-950/50 flex items-center justify-center"
+          >
+            <div
+              style={{ transform: `translate(${joystickKnob.x}px, ${joystickKnob.y}px)` }}
+              className="w-11 h-11 rounded-full bg-emerald-400/80 border border-white/60"
+            />
+          </div>
+
+          {/* Right Action Buttons respecting custom coordinates */}
+          {(
+            [
+              { key: 'shoot', label: 'SHOOT', color: 'bg-rose-500/85', action: () => { touchStateRef.current.shoot = true; } },
+              { key: 'pass', label: 'PASS', color: 'bg-emerald-500/85', action: () => { touchStateRef.current.pass = true; } },
+              { key: 'through', label: 'THRU', color: 'bg-sky-500/85', action: () => { touchStateRef.current.through = true; } },
+              { key: 'sprint', label: 'RUN', color: 'bg-amber-500/85', hold: true },
+              { key: 'switch', label: 'SW', color: 'bg-slate-700/85', action: () => { touchStateRef.current.switchPlayer = true; } },
+              { key: 'tackle', label: 'TCK', color: 'bg-orange-500/85', action: () => { touchStateRef.current.tackle = true; } },
+            ] as const
+          ).map((btn) => {
+            const rect = settings.controls.buttons[btn.key];
+            const size = 54 * settings.controls.buttonSize * (rect?.scale || 1);
+            return (
+              <button
+                key={btn.key}
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  if ('hold' in btn && btn.hold) touchStateRef.current.sprint = true;
+                  else if ('action' in btn && btn.action) btn.action();
+                }}
+                onPointerUp={() => {
+                  if ('hold' in btn && btn.hold) touchStateRef.current.sprint = false;
+                }}
+                onPointerCancel={() => {
+                  if ('hold' in btn && btn.hold) touchStateRef.current.sprint = false;
+                }}
+                style={{
+                  left: `${rect.xPercent}%`,
+                  top: `${rect.yPercent}%`,
+                  width: `${size}px`,
+                  height: `${size}px`,
+                  opacity: settings.controls.buttonOpacity,
+                  transform: 'translate(-50%, -50%)',
+                }}
+                className={`pointer-events-auto absolute rounded-full ${btn.color} border border-white/40 text-[11px] font-bold text-white flex items-center justify-center shadow-lg active:scale-95`}
+              >
+                {btn.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Half-Time / Full-Time / Pause Overlay */}
+      {(paused || phase === 'HalfTime' || phase === 'FullTime') && (
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-slate-950/82 p-4">
+          <div className="w-full max-w-xl bg-[#0e1420] border border-white/12 rounded-xl p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-white/10 pb-4 mb-5">
+              <div>
+                <p className="text-xs text-emerald-400 font-semibold">{stadium.name}</p>
+                <h2 className="font-display text-3xl font-bold text-white">
+                  {phase === 'HalfTime'
+                    ? copy.hud.halfTime
+                    : phase === 'FullTime'
+                    ? copy.hud.fullTime
+                    : copy.hud.paused}
+                </h2>
+              </div>
+              <div className="font-mono-tabular text-3xl font-bold text-white">
+                {homeTeam.shortName} {stats.homeGoals} - {stats.awayGoals} {awayTeam.shortName}
+              </div>
+            </div>
+
+            {/* Live Match Statistics */}
+            <div className="space-y-2.5 mb-6 text-sm">
+              {[
+                ['Possession', `${homePossPct}%`, `${awayPossPct}%`],
+                ['Shots (On Target)', `${stats.homeShots} (${stats.homeShotsOnTarget})`, `${stats.awayShots} (${stats.awayShotsOnTarget})`],
+                ['Expected Goals (xG)', stats.homeXG.toFixed(2), stats.awayXG.toFixed(2)],
+                ['Passes Completed', String(stats.homePasses), String(stats.awayPasses)],
+                ['Corners', String(stats.homeCorners), String(stats.awayCorners)],
+                ['Fouls / Yellow Cards', `${stats.homeFouls} / ${stats.homeYellowCards}`, `${stats.awayFouls} / ${stats.awayYellowCards}`],
+              ].map(([label, hVal, aVal]) => (
+                <div key={label} className="grid grid-cols-3 items-center py-1.5 border-b border-white/5 tabular-nums">
+                  <span className="font-semibold text-white">{hVal}</span>
+                  <span className="text-center text-xs text-slate-400">{label}</span>
+                  <span className="font-semibold text-white text-end">{aVal}</span>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-3">
+              {phase === 'HalfTime' && (
+                <button
+                  onClick={() => engineActionsRef.current.startSecondHalf()}
+                  className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-emerald-500 text-slate-950 font-semibold text-sm hover:bg-emerald-400"
+                >
+                  <Play className="w-4 h-4" />
+                  <span>Start 2nd Half</span>
+                </button>
+              )}
+              {paused && phase !== 'HalfTime' && phase !== 'FullTime' && (
+                <button
+                  onClick={() => setPaused(false)}
+                  className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-emerald-500 text-slate-950 font-semibold text-sm hover:bg-emerald-400"
+                >
+                  <Play className="w-4 h-4" />
+                  <span>{copy.hud.resume}</span>
+                </button>
+              )}
+              <button
+                onClick={() => engineActionsRef.current.restart()}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-slate-800 text-slate-200 text-sm font-medium hover:bg-slate-700"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>{copy.hud.restart}</span>
+              </button>
+              <button
+                onClick={onOpenSettings}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-slate-800 text-slate-200 text-sm font-medium hover:bg-slate-700"
+              >
+                <SettingsIcon className="w-4 h-4" />
+                <span>{copy.hud.settings}</span>
+              </button>
+              <button
+                onClick={() => {
+                  onMatchFinished(stats, events);
+                  onExitMatch();
+                }}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-rose-600/90 text-white text-sm font-medium hover:bg-rose-500"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>{copy.hud.quit}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

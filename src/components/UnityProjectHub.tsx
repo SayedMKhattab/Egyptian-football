@@ -1,0 +1,197 @@
+import React, { useState } from 'react';
+import JSZip from 'jszip';
+import { ArrowLeft, CheckCircle2, Copy, Download, FileCode2, FolderTree, GitBranch, Terminal } from 'lucide-react';
+
+import gitignoreRaw from '../../WORLD-FOOTBALL-3D/.gitignore?raw';
+import gitattributesRaw from '../../WORLD-FOOTBALL-3D/.gitattributes?raw';
+import manifestRaw from '../../WORLD-FOOTBALL-3D/Packages/manifest.json?raw';
+import projectVersionRaw from '../../WORLD-FOOTBALL-3D/ProjectSettings/ProjectVersion.txt?raw';
+import workflowRaw from '../../WORLD-FOOTBALL-3D/.github/workflows/android-build.yml?raw';
+import readmeRaw from '../../WORLD-FOOTBALL-3D/Documentation/README.md?raw';
+import assetPipelineRaw from '../../WORLD-FOOTBALL-3D/Documentation/ASSET_PIPELINE.md?raw';
+import ballPhysicsRaw from '../../WORLD-FOOTBALL-3D/Assets/Scripts/Physics/BallPhysicsController.cs?raw';
+import matchManagerRaw from '../../WORLD-FOOTBALL-3D/Assets/Scripts/Gameplay/MatchManager.cs?raw';
+import gkAiRaw from '../../WORLD-FOOTBALL-3D/Assets/Scripts/Goalkeeper/GoalkeeperAI.cs?raw';
+import teamAiRaw from '../../WORLD-FOOTBALL-3D/Assets/Scripts/AI/TeamTacticsAI.cs?raw';
+import multiplayerRaw from '../../WORLD-FOOTBALL-3D/Assets/Scripts/Multiplayer/LocalMultiplayerManager.cs?raw';
+import playerCtrlRaw from '../../WORLD-FOOTBALL-3D/Assets/Scripts/Player/PlayerController.cs?raw';
+import kitCustomizerRaw from '../../WORLD-FOOTBALL-3D/Assets/Scripts/Customization/KitMaterialCustomizer.cs?raw';
+import localSaveRaw from '../../WORLD-FOOTBALL-3D/Assets/Scripts/SaveSystem/LocalSaveService.cs?raw';
+import settingsMgrRaw from '../../WORLD-FOOTBALL-3D/Assets/Scripts/Settings/GameSettingsManager.cs?raw';
+import testsRaw from '../../WORLD-FOOTBALL-3D/Assets/Scripts/Tests/FootballPhysicsTests.cs?raw';
+import androidBuildRaw from '../../WORLD-FOOTBALL-3D/Assets/Scripts/Build/AndroidBuildScript.cs?raw';
+import pushScriptRaw from '../../WORLD-FOOTBALL-3D/push-to-github.sh?raw';
+
+interface UnityProjectHubProps {
+  onBack: () => void;
+}
+
+const UNITY_FILES: Array<{ path: string; content: string }> = [
+  { path: '.github/workflows/android-build.yml', content: workflowRaw },
+  { path: 'Assets/Scripts/Build/AndroidBuildScript.cs', content: androidBuildRaw },
+  { path: 'Assets/Scripts/Gameplay/MatchManager.cs', content: matchManagerRaw },
+  { path: 'Assets/Scripts/Physics/BallPhysicsController.cs', content: ballPhysicsRaw },
+  { path: 'Assets/Scripts/Player/PlayerController.cs', content: playerCtrlRaw },
+  { path: 'Assets/Scripts/Goalkeeper/GoalkeeperAI.cs', content: gkAiRaw },
+  { path: 'Assets/Scripts/AI/TeamTacticsAI.cs', content: teamAiRaw },
+  { path: 'Assets/Scripts/Multiplayer/LocalMultiplayerManager.cs', content: multiplayerRaw },
+  { path: 'Assets/Scripts/Customization/KitMaterialCustomizer.cs', content: kitCustomizerRaw },
+  { path: 'Assets/Scripts/Settings/GameSettingsManager.cs', content: settingsMgrRaw },
+  { path: 'Assets/Scripts/SaveSystem/LocalSaveService.cs', content: localSaveRaw },
+  { path: 'Assets/Scripts/Tests/FootballPhysicsTests.cs', content: testsRaw },
+  { path: 'Packages/manifest.json', content: manifestRaw },
+  { path: 'ProjectSettings/ProjectVersion.txt', content: projectVersionRaw },
+  { path: 'Documentation/README.md', content: readmeRaw },
+  { path: 'Documentation/ASSET_PIPELINE.md', content: assetPipelineRaw },
+  { path: '.gitignore', content: gitignoreRaw },
+  { path: '.gitattributes', content: gitattributesRaw },
+  { path: 'push-to-github.sh', content: pushScriptRaw },
+];
+
+export const UnityProjectHub: React.FC<UnityProjectHubProps> = ({ onBack }) => {
+  const [selectedPath, setSelectedPath] = useState(UNITY_FILES[0].path);
+  const [downloading, setDownloading] = useState(false);
+  const [repoUrl, setRepoUrl] = useState('https://github.com/YOUR_USERNAME/WORLD-FOOTBALL-3D.git');
+  const [copiedCmd, setCopiedCmd] = useState(false);
+
+  const selectedFile = UNITY_FILES.find((f) => f.path === selectedPath) || UNITY_FILES[0];
+  const pushCommand = `cd WORLD-FOOTBALL-3D && chmod +x push-to-github.sh && ./push-to-github.sh ${repoUrl}`;
+
+  const handleCopyCommand = () => {
+    navigator.clipboard?.writeText(pushCommand);
+    setCopiedCmd(true);
+    window.setTimeout(() => setCopiedCmd(false), 1800);
+  };
+
+  const handleDownloadZip = async () => {
+    setDownloading(true);
+    try {
+      const zip = new JSZip();
+      const root = zip.folder('WORLD-FOOTBALL-3D');
+      if (root) {
+        UNITY_FILES.forEach((f) => {
+          root.file(f.path, f.content);
+        });
+      }
+      const blob = await zip.generateAsync({ type: 'blob' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'WORLD-FOOTBALL-3D-Unity6-Android.zip';
+      a.click();
+      URL.revokeObjectURL(url);
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  return (
+    <div className="max-w-6xl mx-auto px-6 py-8">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-5 mb-6">
+        <div>
+          <button
+            onClick={onBack}
+            className="flex items-center gap-2 text-xs font-medium text-slate-400 hover:text-white mb-2"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Back</span>
+          </button>
+          <h1 className="font-display text-4xl font-bold text-white">
+            Unity 6 LTS Source & GitHub Actions Android APK
+          </h1>
+          <p className="text-sm text-slate-400">
+            Organized C# source architecture, NUnit EditMode tests, and automated Debug/Release APK workflow
+          </p>
+        </div>
+
+        <button
+          onClick={handleDownloadZip}
+          disabled={downloading}
+          className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-emerald-500 text-slate-950 font-bold text-sm hover:bg-emerald-400 disabled:opacity-60"
+        >
+          <Download className="w-4 h-4" />
+          <span>{downloading ? 'Packaging ZIP...' : 'Download WORLD-FOOTBALL-3D.zip'}</span>
+        </button>
+      </div>
+
+      {/* Honest Environment & Direct GitHub Push Bar */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+        <div className="bg-[#0e1420] border border-white/10 rounded-xl p-5">
+          <div className="flex items-center gap-2 text-xs font-semibold text-amber-400 mb-2">
+            <Terminal className="w-4 h-4" />
+            <span>Current Environment Inspection</span>
+          </div>
+          <p className="text-xs text-slate-300 leading-relaxed">
+            This container is a WebGL / Node.js sandbox (Unity 6 Editor and Android SDK are not installed here). Use <span className="text-white font-semibold">Download WORLD-FOOTBALL-3D.zip</span> or connect your GitHub repo directly using the command generator on the right to trigger automated APK builds.
+          </p>
+        </div>
+
+        <div className="bg-[#0e1420] border border-white/10 rounded-xl p-5 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-xs font-semibold text-emerald-400">
+              <GitBranch className="w-4 h-4" />
+              <span>Direct GitHub Repository Push</span>
+            </div>
+            <span className="text-[11px] text-slate-400">Includes push-to-github.sh</span>
+          </div>
+          <input
+            value={repoUrl}
+            onChange={(e) => setRepoUrl(e.target.value)}
+            placeholder="https://github.com/username/WORLD-FOOTBALL-3D.git"
+            className="w-full bg-slate-950 border border-white/10 rounded-lg px-3 py-1.5 text-xs font-mono text-white"
+          />
+          <div className="flex items-center gap-2">
+            <code className="flex-1 bg-slate-950 border border-white/10 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-emerald-300 truncate">
+              {pushCommand}
+            </code>
+            <button
+              onClick={handleCopyCommand}
+              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-white shrink-0"
+            >
+              {copiedCmd ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>{copiedCmd ? 'Copied' : 'Copy'}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Repository Browser */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-4 bg-[#0e1420] border border-white/10 rounded-xl p-4">
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-300 mb-3 px-2">
+            <FolderTree className="w-4 h-4 text-emerald-400" />
+            <span>WORLD-FOOTBALL-3D/ ({UNITY_FILES.length} files)</span>
+          </div>
+          <div className="space-y-1 max-h-[480px] overflow-y-auto">
+            {UNITY_FILES.map((f) => (
+              <button
+                key={f.path}
+                onClick={() => setSelectedPath(f.path)}
+                className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-start transition-colors ${
+                  selectedPath === f.path
+                    ? 'bg-emerald-500/15 border border-emerald-500 text-emerald-300 font-medium'
+                    : 'text-slate-300 hover:bg-slate-900'
+                }`}
+              >
+                <FileCode2 className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                <span className="truncate font-mono">{f.path}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="lg:col-span-8 bg-[#0b1018] border border-white/10 rounded-xl overflow-hidden flex flex-col">
+          <div className="px-4 py-3 border-b border-white/10 bg-slate-950/60 flex items-center justify-between">
+            <span className="font-mono text-xs text-emerald-400">{selectedFile.path}</span>
+            <span className="text-[11px] text-slate-400 font-mono-tabular">
+              {selectedFile.content.split('\n').length} lines
+            </span>
+          </div>
+          <pre className="p-4 text-xs font-mono text-slate-200 overflow-auto max-h-[480px] leading-relaxed">
+            <code>{selectedFile.content}</code>
+          </pre>
+        </div>
+      </div>
+    </div>
+  );
+};

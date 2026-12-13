@@ -1,0 +1,8 @@
+{
+  "name": "WORLD FOOTBALL 3D",
+  "description": "Realistic 3D football simulation with articulated players, ball physics, intelligent goalkeepers, full customization, offline modes, and Unity 6 Android APK source architecture.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
