@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import JSZip from 'jszip';
 import { ArrowLeft, CheckCircle2, Copy, Download, FileCode2, FolderTree, GitBranch, Terminal } from 'lucide-react';
 
+import rootAndroidWorkflowRaw from '../../.github/workflows/android-apk.yml?raw';
+import rootWebWorkflowRaw from '../../.github/workflows/web-build.yml?raw';
 import gitignoreRaw from '../../WORLD-FOOTBALL-3D/.gitignore?raw';
 import gitattributesRaw from '../../WORLD-FOOTBALL-3D/.gitattributes?raw';
 import manifestRaw from '../../WORLD-FOOTBALL-3D/Packages/manifest.json?raw';
@@ -26,6 +28,11 @@ interface UnityProjectHubProps {
   onBack: () => void;
 }
 
+const ROOT_GITHUB_WORKFLOWS: Array<{ path: string; content: string }> = [
+  { path: '/.github/workflows/android-apk.yml', content: rootAndroidWorkflowRaw },
+  { path: '/.github/workflows/web-build.yml', content: rootWebWorkflowRaw },
+];
+
 const UNITY_FILES: Array<{ path: string; content: string }> = [
   { path: '.github/workflows/android-build.yml', content: workflowRaw },
   { path: 'Assets/Scripts/Build/AndroidBuildScript.cs', content: androidBuildRaw },
@@ -48,13 +55,16 @@ const UNITY_FILES: Array<{ path: string; content: string }> = [
   { path: 'push-to-github.sh', content: pushScriptRaw },
 ];
 
+const ALL_INSPECTABLE_FILES = [...ROOT_GITHUB_WORKFLOWS, ...UNITY_FILES];
+
 export const UnityProjectHub: React.FC<UnityProjectHubProps> = ({ onBack }) => {
-  const [selectedPath, setSelectedPath] = useState(UNITY_FILES[0].path);
+  const [selectedPath, setSelectedPath] = useState(ALL_INSPECTABLE_FILES[0].path);
   const [downloading, setDownloading] = useState(false);
   const [repoUrl, setRepoUrl] = useState('https://github.com/YOUR_USERNAME/WORLD-FOOTBALL-3D.git');
   const [copiedCmd, setCopiedCmd] = useState(false);
 
-  const selectedFile = UNITY_FILES.find((f) => f.path === selectedPath) || UNITY_FILES[0];
+  const selectedFile =
+    ALL_INSPECTABLE_FILES.find((f) => f.path === selectedPath) || ALL_INSPECTABLE_FILES[0];
   const pushCommand = `cd WORLD-FOOTBALL-3D && chmod +x push-to-github.sh && ./push-to-github.sh ${repoUrl}`;
 
   const handleCopyCommand = () => {
@@ -100,7 +110,7 @@ export const UnityProjectHub: React.FC<UnityProjectHubProps> = ({ onBack }) => {
             Unity 6 LTS Source & GitHub Actions Android APK
           </h1>
           <p className="text-sm text-slate-400">
-            Organized C# source architecture, NUnit EditMode tests, and automated Debug/Release APK workflow
+            Root GitHub Actions workflows (.github/workflows/) + Unity 6 Android C# architecture
           </p>
         </div>
 
@@ -119,10 +129,10 @@ export const UnityProjectHub: React.FC<UnityProjectHubProps> = ({ onBack }) => {
         <div className="bg-[#0e1420] border border-white/10 rounded-xl p-5">
           <div className="flex items-center gap-2 text-xs font-semibold text-amber-400 mb-2">
             <Terminal className="w-4 h-4" />
-            <span>Current Environment Inspection</span>
+            <span>Root & Standalone GitHub Build Workflows Ready</span>
           </div>
           <p className="text-xs text-slate-300 leading-relaxed">
-            This container is a WebGL / Node.js sandbox (Unity 6 Editor and Android SDK are not installed here). Use <span className="text-white font-semibold">Download WORLD-FOOTBALL-3D.zip</span> or connect your GitHub repo directly using the command generator on the right to trigger automated APK builds.
+            GitHub Actions workflows are placed directly at <span className="text-white font-mono">/.github/workflows/</span> (for direct repo sync from AI Studio) and inside <span className="text-white font-mono">WORLD-FOOTBALL-3D/.github/workflows/</span> (for standalone Unity ZIP export). Add <span className="text-white font-mono">UNITY_LICENSE</span>, <span className="text-white font-mono">UNITY_EMAIL</span>, and <span className="text-white font-mono">UNITY_PASSWORD</span> in GitHub Secrets to trigger APK builds.
           </p>
         </div>
 
@@ -160,10 +170,10 @@ export const UnityProjectHub: React.FC<UnityProjectHubProps> = ({ onBack }) => {
         <div className="lg:col-span-4 bg-[#0e1420] border border-white/10 rounded-xl p-4">
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-300 mb-3 px-2">
             <FolderTree className="w-4 h-4 text-emerald-400" />
-            <span>WORLD-FOOTBALL-3D/ ({UNITY_FILES.length} files)</span>
+            <span>GitHub Workflows &amp; WORLD-FOOTBALL-3D/ ({ALL_INSPECTABLE_FILES.length} files)</span>
           </div>
           <div className="space-y-1 max-h-[480px] overflow-y-auto">
-            {UNITY_FILES.map((f) => (
+            {ALL_INSPECTABLE_FILES.map((f) => (
               <button
                 key={f.path}
                 onClick={() => setSelectedPath(f.path)}
