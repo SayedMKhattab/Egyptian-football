@@ -1,23 +1,19 @@
-name: Android APK Build (Unity 6 LTS)
+name: Build World Football 3D
 
 on:
-  push:
-    branches: [ main ]
-    paths:
-      - 'WORLD-FOOTBALL-3D/**'
-      - '.github/workflows/android-apk.yml'
   workflow_dispatch:
     inputs:
-      build_type:
-        description: 'APK Build Variant'
+      build_target:
+        description: 'What to build'
         required: true
-        default: 'debug'
+        default: 'web-dist'
         type: choice
         options:
-          - debug
-          - release
+          - web-dist
+          - android-apk-debug
+          - android-apk-release
       publish_release:
-        description: 'Create GitHub Release (for signed release builds)'
+        description: 'Create GitHub Release (Android APK only)'
         required: false
         default: false
         type: boolean
@@ -28,8 +24,38 @@ env:
   APP_VERSION: 1.0.${{ github.run_number }}
 
 jobs:
-  test-and-build-android:
-    name: Test & Build Android APK
+  build-web:
+    name: Build WebGL App
+    if: ${{ github.event.inputs.build_target == 'web-dist' || github.event.inputs.build_target == '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Run TypeScript check
+        run: npm run lint
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Upload Web dist artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: world-football-3d-web-dist
+          path: dist/
+          if-no-files-found: error
+
+  build-android-apk:
+    name: Build Unity Android APK
+    if: ${{ github.event.inputs.build_target == 'android-apk-debug' || github.event.inputs.build_target == 'android-apk-release' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -37,11 +63,11 @@ jobs:
         with:
           lfs: true
 
-      - name: Verify Unity CI License Secret
+      - name: Check Unity Secrets
         shell: bash
         run: |
           if [ -z "${{ secrets.UNITY_LICENSE }}" ]; then
-            echo "::error::Missing UNITY_LICENSE repository secret. Add UNITY_LICENSE, UNITY_EMAIL, and UNITY_PASSWORD under GitHub Settings -> Secrets and variables -> Actions to build the Android APK."
+            echo "::error::UNITY_LICENSE secret is missing. Go to GitHub Settings -> Secrets and variables -> Actions and add UNITY_LICENSE (your free Unity Personal .ulf file), UNITY_EMAIL, and UNITY_PASSWORD."
             exit 1
           fi
 
@@ -66,7 +92,7 @@ jobs:
           artifactsPath: TestResults
 
       - name: Build Debug Android APK
-        if: ${{ github.event.inputs.build_type != 'release' }}
+        if: ${{ github.event.inputs.build_target == 'android-apk-debug' }}
         uses: game-ci/unity-builder@v4
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
@@ -84,7 +110,7 @@ jobs:
           buildMethod: WorldFootball3D.Build.AndroidBuildScript.BuildDebugApk
 
       - name: Build Signed Release Android APK
-        if: ${{ github.event.inputs.build_type == 'release' }}
+        if: ${{ github.event.inputs.build_target == 'android-apk-release' }}
         uses: game-ci/unity-builder@v4
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
@@ -118,7 +144,7 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: WorldFootball3D-${{ github.event.inputs.build_type || 'debug' }}-v${{ env.APP_VERSION }}
+          name: WorldFootball3D-APK-v${{ env.APP_VERSION }}
           path: |
             Build/Android/**/*.apk
             WORLD-FOOTBALL-3D/Build/Android/**/*.apk

@@ -2,8 +2,7 @@ import React, { useState } from 'react';
 import JSZip from 'jszip';
 import { ArrowLeft, CheckCircle2, Copy, Download, FileCode2, FolderTree, GitBranch, Terminal } from 'lucide-react';
 
-import rootAndroidWorkflowRaw from '../../.github/workflows/android-apk.yml?raw';
-import rootWebWorkflowRaw from '../../.github/workflows/web-build.yml?raw';
+import rootBuildWorkflowRaw from '../../.github/workflows/build.yml?raw';
 import gitignoreRaw from '../../WORLD-FOOTBALL-3D/.gitignore?raw';
 import gitattributesRaw from '../../WORLD-FOOTBALL-3D/.gitattributes?raw';
 import manifestRaw from '../../WORLD-FOOTBALL-3D/Packages/manifest.json?raw';
@@ -29,8 +28,7 @@ interface UnityProjectHubProps {
 }
 
 const ROOT_GITHUB_WORKFLOWS: Array<{ path: string; content: string }> = [
-  { path: '/.github/workflows/android-apk.yml', content: rootAndroidWorkflowRaw },
-  { path: '/.github/workflows/web-build.yml', content: rootWebWorkflowRaw },
+  { path: '/.github/workflows/build.yml', content: rootBuildWorkflowRaw },
 ];
 
 const UNITY_FILES: Array<{ path: string; content: string }> = [
@@ -132,7 +130,7 @@ export const UnityProjectHub: React.FC<UnityProjectHubProps> = ({ onBack }) => {
             <span>Root & Standalone GitHub Build Workflows Ready</span>
           </div>
           <p className="text-xs text-slate-300 leading-relaxed">
-            GitHub Actions workflows are placed directly at <span className="text-white font-mono">/.github/workflows/</span> (for direct repo sync from AI Studio) and inside <span className="text-white font-mono">WORLD-FOOTBALL-3D/.github/workflows/</span> (for standalone Unity ZIP export). Add <span className="text-white font-mono">UNITY_LICENSE</span>, <span className="text-white font-mono">UNITY_EMAIL</span>, and <span className="text-white font-mono">UNITY_PASSWORD</span> in GitHub Secrets to trigger APK builds.
+            One manual GitHub Actions workflow lives at <span className="text-white font-mono">/.github/workflows/build.yml</span> so it never auto-fails on push. Open <span className="text-white font-semibold">Actions → Run workflow</span> to build <span className="text-white font-mono">web-dist</span> immediately, or add <span className="text-white font-mono">UNITY_LICENSE</span>, <span className="text-white font-mono">UNITY_EMAIL</span>, and <span className="text-white font-mono">UNITY_PASSWORD</span> in GitHub Secrets to build <span className="text-white font-mono">android-apk-debug</span> / <span className="text-white font-mono">android-apk-release</span>.
           </p>
         </div>
 
